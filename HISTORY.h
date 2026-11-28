@@ -5,8 +5,8 @@
  *
  */
 
-#define _VERSION     "1.2.24"
-#define VERSION_DATE "27.11.2026"
+#define _VERSION     "1.2.25"
+#define VERSION_DATE "28.11.2026"
 
 #define DB_API 8
 
@@ -18,6 +18,9 @@
 
 /*
  * ------------------------------------
+
+2026-11-28: version 1.2.25 (horchi)
+   - bugfix: EPG handler: database lock waits could block VDR until the watchdog expired
 
 2026-11-27: version 1.2.24 (horchi)
    - bugfix: Possible crash on deleting the timer of a running recording

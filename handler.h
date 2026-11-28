@@ -167,6 +167,13 @@ class cEpgHandlerInstance
          compDb = new cDbTable(connection, "components");
          if (compDb->open() != success) return fail;
 
+         // VDR calls the handler while holding the schedules write lock, a long lock wait
+         //   at the database blocks the VDR main loop (watchdog!) -> wait only a few seconds,
+         //   the segment is skipped then and handled again with the next EIT cycle
+
+         if (connection->query("SET SESSION innodb_lock_wait_timeout = %d", lockWaitTimeout) != success)
+            tell(0, "Handler: Warning: Setting innodb_lock_wait_timeout failed");
+
          // select
          //   * from events
          // where
@@ -383,6 +390,7 @@ class cEpgHandlerInstance
          // inital die channelid setzen
 
          channelId = Channel->GetChannelID();
+         segmentAborted = no;
 
          return true;
       }
@@ -426,12 +434,14 @@ class cEpgHandlerInstance
          if (dummy || !dbConnected() || !connection->inTransaction())
             return false;
 
-         if (Modified)
+         if (Modified && !segmentAborted)
             connection->commit();
          else
             connection->rollback();
 
-         // a deadlock rolled back the transaction -> hash list doesn't match the db anymore
+         segmentAborted = no;
+
+         // a deadlock or lock wait timeout aborted the transaction -> hash list doesn't match the db anymore
 
          if (memListDirty)
          {
@@ -455,7 +465,7 @@ class cEpgHandlerInstance
          char evtKey[100];
          LogDuration l("IsUpdate", 5);
 
-         if (!dbConnected())
+         if (!dbConnected() || segmentAborted)
             return false;
 
          if (!isZero(getExternalIdOfChannel(&channelId).c_str()) && StartTime > time(0) + 4 * tmeSecondsPerDay)
@@ -513,7 +523,7 @@ class cEpgHandlerInstance
       {
          int oldStartTime = 0;
 
-         if (!dbConnected() || !event || !channelId.Valid())
+         if (!dbConnected() || !event || !channelId.Valid() || segmentAborted)
             return false;
 
          LogDuration l("HandleEvent", 5);
@@ -658,7 +668,7 @@ class cEpgHandlerInstance
 
          if (event->Components())
          {
-            for (int i = 0; i < event->Components()->NumComponents(); i++)
+            for (int i = 0; i < event->Components()->NumComponents() && !segmentAborted; i++)
             {
                tComponent* p = event->Components()->Component(i);
 
@@ -694,6 +704,12 @@ class cEpgHandlerInstance
             comp = event->Description();
             prepareCompressed(comp);
             eventsDb->setValue("COMPLONGDESCRIPTION", comp.c_str());
+         }
+
+         if (segmentAborted)
+         {
+            selectEventByStarttime->freeResult();
+            return false;
          }
 
          if (insert)
@@ -755,6 +771,9 @@ class cEpgHandlerInstance
          if (!dbConnected() || getExternalIdOfChannel(&channelId) == "")
             return false;
 
+         if (segmentAborted)
+            return true;   // nothing to drop at the VDR, the events are handled by us
+
          if (!connection->inTransaction())
          {
             tell(0, "Handler: Error missing tact DropOutdated");
@@ -805,10 +824,24 @@ class cEpgHandlerInstance
 
       void checkWrite(int status)
       {
-         // on a deadlock (1213) the database rolls back the whole transaction
+         // on a deadlock (1213) the database rolls back the whole transaction,
+         //   on a lock wait timeout (1205) only the statement -> in both cases
+         //   skip the rest of the segment (rollback), it's handled again with the next EIT cycle
 
-         if (status != success && mysql_errno(connection->getMySql()) == 1213)
+         if (status == success || !connection->getMySql())
+            return;
+
+         unsigned int error = mysql_errno(connection->getMySql());
+
+         if (error == 1213 || error == 1205)
+         {
+            if (!segmentAborted)
+               tell(0, "Handler: Database %s, skipping segment of channel '%s'",
+                    error == 1213 ? "deadlock" : "lock wait timeout", (const char*)channelId.ToString());
+
             memListDirty = yes;
+            segmentAborted = yes;
+         }
       }
 
       std::string getExternalIdOfChannel(tChannelID* channelId)
@@ -877,6 +910,8 @@ class cEpgHandlerInstance
 
       std::map<std::string,MemMap> evtMemList;
       int memListDirty {no};
+      int segmentAborted {no};
+      static constexpr int lockWaitTimeout {5};    // seconds
       std::map<std::string,std::string> externIdMap;
       tChannelID channelId;
 
