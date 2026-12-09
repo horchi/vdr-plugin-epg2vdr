@@ -5,8 +5,8 @@
  *
  */
 
-#define _VERSION     "1.2.25"
-#define VERSION_DATE "28.11.2026"
+#define _VERSION     "1.2.26"
+#define VERSION_DATE "09.12.2026"
 
 #define DB_API 8
 
@@ -18,6 +18,11 @@
 
 /*
  * ------------------------------------
+
+2026-12-09: version 1.2.26 (horchi)
+   - bugfix: Recordings ending at the same time were checked against the wrong recording (PR #7)
+   - bugfix: Adjusted timer kept the old event start time -> endless adjust requests by epgd (PR #8)
+   - bugfix: Timer lost its database event if VDR assigned a neighbour or no event (PR #9)
 
 2026-11-28: version 1.2.25 (horchi)
    - bugfix: EPG handler: database lock waits could block VDR until the watchdog expired
