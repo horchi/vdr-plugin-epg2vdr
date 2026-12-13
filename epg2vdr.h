@@ -80,4 +80,5 @@ class cPluginEPG2VDR : public cPlugin
       cDbStatement* selectEventById {};
       cMutex mutexTimerService {};
       cMutex mutexServiceWithDb {};
+      time_t nextServiceDbInitAt {0};
 };

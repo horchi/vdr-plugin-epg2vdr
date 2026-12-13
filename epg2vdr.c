@@ -931,34 +931,48 @@ bool cPluginEPG2VDR::Service(const char* id, void* data)
    if (strcmp(id, EPG2VDR_TIMER_SERVICE) == 0 || strcmp(id, EPG2VDR_REC_DETAIL_SERVICE) == 0 || strcmp(id, EPG2VDR_TIMER_DETAIL_SERVICE) == 0)
    {
       // Services with direct db access
+      //   - own connection and db objects, the services are called by other threads (e.g. osd2web)
+      //   - the connection is kept open, callers may hold VDR list locks (timers, channels, schedules)
+      //     -> a connect with all its prepares on each call blocked VDR (e.g. zapping) for seconds
 
       cMutexLock lock(&mutexServiceWithDb);
 
-      if (initDb() == success)
+      if (!pluginInitialized)        // Stop() in the meantime
+         return false;
+
+      for (int retry = 0; retry < 2; retry++)
       {
+         if (!connection || !connection->isConnected())
+         {
+            // don't retry a failed connect on each call, the callers may hold VDR locks
+
+            if (time(0) < nextServiceDbInitAt)
+               return false;
+
+            if (initDb() != success)
+            {
+               exitDb();
+               nextServiceDbInitAt = time(0) + 10;
+               tell(0, "Service: Database connection failed, retrying in 10 seconds");
+               return false;
+            }
+         }
+
+         bool result {false};
+
          if (strcmp(id, EPG2VDR_TIMER_SERVICE) == 0)
-         {
-            cEpgTimer_Service_V1* ts = (cEpgTimer_Service_V1*)data;
-
-            if (ts)
-               return timerService(ts);
-         }
-         if (strcmp(id, EPG2VDR_TIMER_DETAIL_SERVICE) == 0)
-         {
-            cTimer_Detail_V1* d = (cTimer_Detail_V1*)data;
-
-            if (d)
-               return hasTimerService(d);
-         }
+            result = timerService((cEpgTimer_Service_V1*)data);
+         else if (strcmp(id, EPG2VDR_TIMER_DETAIL_SERVICE) == 0)
+            result = hasTimerService((cTimer_Detail_V1*)data);
          else if (strcmp(id, EPG2VDR_REC_DETAIL_SERVICE) == 0)
-         {
-            cEpgRecording_Details_Service_V1* rd = (cEpgRecording_Details_Service_V1*)data;
+            result = recordingDetails((cEpgRecording_Details_Service_V1*)data);
 
-            if (rd)
-               return recordingDetails(rd);
-         }
+         // connection lost (e.g. server side timeout of the idle connection) -> reconnect and retry once
 
-         exitDb();
+         if (connection->isConnected() || retry)
+            return result;
+
+         tell(1, "Service: Database connection lost, reconnecting");
       }
    }
 
@@ -1219,11 +1233,19 @@ void cPluginEPG2VDR::Stop()
 {
    oUpdate->Stop();
 
+   // close the (persistent) connection of the db services before the db library exit
+
+   pluginInitialized = no;
+
+   {
+      cMutexLock lock(&mutexServiceWithDb);
+      exitDb();
+   }
+
    Mysql_Init_Exit_v1_0 req;
 
    req.action = mieaExit;
    Service(MYSQL_INIT_EXIT, &req);
-   pluginInitialized = no;
 }
 
 //***************************************************************************

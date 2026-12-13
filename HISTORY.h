@@ -5,8 +5,8 @@
  *
  */
 
-#define _VERSION     "1.2.26"
-#define VERSION_DATE "09.12.2026"
+#define _VERSION     "1.2.27"
+#define VERSION_DATE "13.12.2026"
 
 #define DB_API 8
 
@@ -18,6 +18,9 @@
 
 /*
  * ------------------------------------
+
+2026-12-13: version 1.2.27 (horchi)
+   - bugfix: Database services (e.g. timer match for osd2web) reconnected on each call, blocked VDR (zapping)
 
 2026-12-09: version 1.2.26 (horchi)
    - bugfix: Recordings ending at the same time were checked against the wrong recording (PR #7)
