@@ -1441,6 +1441,11 @@ void cUpdate::Action()
 
       if (dbConnected() && recordingStateChangedTrigger)
       {
+         // reset the trigger before the processing, a recording which starts or stops while the table
+         //   update below is running (may take minutes) sets it again -> handled by the next loop
+
+         recordingStateChangedTrigger = no;
+
          performRecordingActions();        // returns immediately if nothing pending
 
          if (Epg2VdrConfig.shareInWeb)
@@ -1451,16 +1456,17 @@ void cUpdate::Action()
          if (recordingsScanActive())
          {
             // VDR is still reading the video directory (e.g. at startup), the recordings
-            //   list is incomplete -> update the table later, keep the trigger
+            //   list is incomplete -> update the table later, set the trigger again
 
             tell(1, "Video directory scan in progress, recording table update postponed");
+            recordingStateChangedTrigger = yes;
          }
          else
          {
-            updateRecordingTable(recordingFullReloadTrigger);
+            int fullReload {recordingFullReloadTrigger};
 
             recordingFullReloadTrigger = no;
-            recordingStateChangedTrigger = no;
+            updateRecordingTable(fullReload);
          }
       }
       else if (dbConnected() && lastRecordingDeleteAt+5*tmeSecondsPerMinute < time(0))
