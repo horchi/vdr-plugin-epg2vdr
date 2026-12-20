@@ -157,7 +157,7 @@ int cUpdate::cleanupDeletedRecordings(int force)
    recordingListDb->clear();
    recordingListDb->setValue("VDRUUID", Epg2VdrConfig.uuid);
 
-   for (int f = selectRecordings->find(); f && dbConnected(); f = selectRecordings->fetch())
+   for (int f = selectRecordings->find(); f && dbConnected() && !stopping(); f = selectRecordings->fetch())
    {
       // bin 'ich' zuständig?
 
@@ -185,6 +185,13 @@ int cUpdate::cleanupDeletedRecordings(int force)
    selectRecordings->freeResult();
 
    connection->commit();
+
+   if (stopping())
+   {
+      tell(0, "Info: Cleanup of deleted recordings aborted, thread stopping (%d marked)", delCnt);
+      return fail;
+   }
+
    lastRecordingCount = recordingCount;
 
    tell(0, "Info: Marked %d recordings as deleted", delCnt);
@@ -295,7 +302,7 @@ int cUpdate::storeAllRecordingInfoFiles()
    recordingListDb->clear();
    recordingListDb->setValue("VDRUUID", Epg2VdrConfig.uuid);
 
-   for (int f = selectRecordings->find(); f && dbConnected(); f = selectRecordings->fetch())
+   for (int f = selectRecordings->find(); f && dbConnected() && !stopping(); f = selectRecordings->fetch())
    {
       char* path;
 
@@ -382,7 +389,7 @@ int cUpdate::updateRecordingInfoFiles()
    connection->startTransaction();
    recordingListDb->clear();
 
-   for (int f = selectRecForInfoUpdate->find(); f && dbConnected(); f = selectRecForInfoUpdate->fetch())
+   for (int f = selectRecForInfoUpdate->find(); f && dbConnected() && !stopping(); f = selectRecForInfoUpdate->fetch())
    {
       char* path;
 
@@ -454,10 +461,9 @@ int cUpdate::updateRecordingTable(int fullReload)
    std::vector<RecInfo> recInfos;
 
    // first cleanup, at least to adjust count in 'lastRecordingCount'
+   //   (on full reload the rows are removed below, within the transaction)
 
-   if (fullReload)
-      recordingListDb->deleteWhere("vdruuid = '%s'", Epg2VdrConfig.uuid);
-   else
+   if (!fullReload)
       cleanupDeletedRecordings(yes);
 
    // ----------------
@@ -548,12 +554,20 @@ int cUpdate::updateRecordingTable(int fullReload)
 #endif
    }
 
+   // don't start if VDR is stopping
+
+   if (stopping())
+      return fail;
+
    // ----------------
    // update the database, without holding a VDR lock
 
    tell(0, "Updating recording list table");
 
    connection->startTransaction();
+
+   if (fullReload)
+      recordingListDb->deleteWhere("vdruuid = '%s'", Epg2VdrConfig.uuid);
 
    recordingDirDb->deleteWhere("vdruuid = '%s'", Epg2VdrConfig.uuid);
 
@@ -568,7 +582,18 @@ int cUpdate::updateRecordingTable(int fullReload)
       int baseChanges = 0;
 
       if (!dbConnected())
-         break;
+         break;                   // handled below
+
+      if (stopping())
+      {
+         // VDR is stopping, end here instead of being cancelled by cThread::Cancel(),
+         //   the caller keeps the trigger -> table gets updated on the next run.
+         //   Rollback, don't leave the incomplete directories (and recordings) as long as VDR is off
+
+         connection->rollback();
+         tell(0, "Info: Recording table update aborted, thread stopping (%d recordings processed)", count);
+         return fail;
+      }
 
       // check if directory is registered
 
@@ -679,14 +704,11 @@ int cUpdate::updateRecordingTable(int fullReload)
             dir = opendir(recdir);
 
             if (!dir)
-            {
                tell(1, "Can't open directory '%s', '%s'", recdir, strerror(errno));
-               continue;
-            }
 
             free(recdir);
 
-            while ((dirent = readdir(dir)))
+            while (dir && (dirent = readdir(dir)))
             {
                // check extension
 
@@ -715,7 +737,8 @@ int cUpdate::updateRecordingTable(int fullReload)
                free(imgPath);
             }
 
-            closedir(dir);
+            if (dir)
+               closedir(dir);
          }
 
          recordingImagesDb->reset();
@@ -725,7 +748,13 @@ int cUpdate::updateRecordingTable(int fullReload)
       recordingListDb->reset();
    }
 
-   connection->commit();
+   // connection lost -> the server has dropped the transaction, the caller keeps the trigger
+
+   if (connection->commit() != success || !dbConnected())
+   {
+      tell(0, "Error: Recording table update failed, trying again later (%d recordings processed)", count);
+      return fail;
+   }
 
    tell(0, "Info: Found %d recordings; %d inserted; %d updated and %d directories", count, insCnt, updCnt, dirCnt);
 

@@ -14,6 +14,7 @@
 
 #include <vdr/args.h>
 #include <vdr/videodir.h>
+#include <vdr/shutdown.h>
 #include <vdr/tools.h>
 
 #include "lib/vdrlocks.h"
@@ -1573,10 +1574,43 @@ void cUpdate::epgdStateChange(const char* state)
 
 void cUpdate::Stop()
 {
-   loopActive = no;
-   waitCondition.Broadcast();    // wakeup thread
+   const int timeoutMs {10000};
+   const uint64_t start = cTimeMs::Now();
+   const char* step = currentStep;
 
-   Cancel(10);                   // wait up to 10 seconds for thread was stopping
+   loopActive = no;
+   Cancel(-1);                      // only signal the thread to stop, don't wait
+
+   // wait until the thread has stopped, repeat the wakeup since it
+   //   gets lost if the thread isn't waiting at this moment
+
+   while (Active())
+   {
+      if (cTimeMs::Now() - start > (uint64_t)timeoutMs)
+      {
+         tell(0, "Error: Update thread didn't stop within %d seconds, canceling it; current step '%s' since %ld seconds",
+              timeoutMs / 1000, currentStep.load(), (long)(time(0) - currentStepAt));
+
+         Cancel(0);                 // cancel without waiting
+         return;
+      }
+
+      waitCondition.Broadcast();    // wakeup thread
+      cCondWait::SleepMs(10);
+   }
+
+   tell(1, "Update thread stopped after %d ms (was at step '%s')", (int)(cTimeMs::Now() - start), step);
+}
+
+//***************************************************************************
+// Set Step
+//  - remember what the thread is doing, to report it if it doesn't stop
+//***************************************************************************
+
+void cUpdate::setStep(const char* name)
+{
+   currentStepAt = time(0);
+   currentStep = name;
 }
 
 void cUpdate::processEvents()
@@ -1620,6 +1654,8 @@ void cUpdate::Action()
 {
    // open tables - inside thread!
 
+   setStep("connect database");
+
    if (initDb() != success)
       exitDb();
 
@@ -1630,13 +1666,19 @@ void cUpdate::Action()
 
    // main action loop ...
 
-   while (loopActive && Running())
+   while (!stopping())
    {
       int reconnectTimeout;              // set by checkConnection()
 
       // wait 1 minute
 
+      setStep("idle");
       waitCondition.TimedWait(mutex, 60*1000);
+
+      // woken up to stop? Don't start a further pass, VDR waits only 10 seconds
+
+      if (stopping())
+         break;
 
       // first process events
 
@@ -1644,15 +1686,21 @@ void cUpdate::Action()
 
       // we pass here at least once per minute ...
 
+      setStep("check database connection");
+
       if (checkConnection(reconnectTimeout) != success)
          continue;
 
       // switch timer
 
+      setStep("switch timer");
+
       if (switchTimerTrigger)
          checkSwitchTimer();
 
       // recording stuff
+
+      setStep("recording state");
 
       if (dbConnected() && updateRecFolderOptionTrigger)
          updateRecFolderOption();
@@ -1669,6 +1717,7 @@ void cUpdate::Action()
          if (Epg2VdrConfig.shareInWeb)
             recordingChanged();            // update timer state
 
+         setStep("video disk space");
          updateVdrData();                  // update video disk size/free, ...
 
          if (recordingsScanActive())
@@ -1681,24 +1730,43 @@ void cUpdate::Action()
          }
          else
          {
+            setStep("recording table");
+
             int fullReload {recordingFullReloadTrigger};
 
             recordingFullReloadTrigger = no;
-            updateRecordingTable(fullReload);
+
+            if (updateRecordingTable(fullReload) != success)
+            {
+               // failed or aborted -> try again with the next loop
+
+               if (fullReload)
+                  recordingFullReloadTrigger = yes;
+
+               recordingStateChangedTrigger = yes;
+            }
          }
       }
       else if (dbConnected() && lastRecordingDeleteAt+5*tmeSecondsPerMinute < time(0))
       {
+         setStep("cleanup deleted recordings");
          cleanupDeletedRecordings();
+         setStep("recording info files");
          updateRecordingInfoFiles();
          lastRecordingDeleteAt = time(0);
       }
 
+      setStep("store all recording info files");
+
       if (dbConnected() && storeAllRecordingInfoFilesTrigger)
          storeAllRecordingInfoFiles();
 
+      if (stopping())
+         break;
+
       // check handler role
 
+      setStep("handler role and channelmap");
       isHandlerMaster();
 
       // the master (the one with the active EPG handler) takes
@@ -1726,6 +1794,8 @@ void cUpdate::Action()
       {
          // update timer - even when epgd is busy!
 
+         setStep("timer table");
+
          if (cTimers::GetTimersRead(timerStateKey))
          {
             timerTableUpdateTriggered = yes;
@@ -1746,10 +1816,18 @@ void cUpdate::Action()
       {
          // check timer distribution and take over 'my' timers
 
-         if (dbConnected() && timerJobsUpdateTriggered)
+         //  - not if VDR is going to exit, it doesn't save its timers anymore
+
+         if (dbConnected() && timerJobsUpdateTriggered && !ShutdownHandler.DoExit())
          {
             tell(2, "Updating EPG prior to 'check of timer request'");
+            setStep("refresh EPG (timer jobs)");
             refreshEpg(0, na);                  // refresh EPG before performing timer jobs!
+
+            if (stopping())
+               break;                           // the jobs stay pending at the database
+
+            setStep("timer jobs");
             performTimerJobs();
          }
       }
@@ -1780,9 +1858,16 @@ void cUpdate::Action()
          {
             // cleanup unreferenced image-files
 
+            setStep("cleanup images");
+
+            if (fullreload)
+               persistFullReload();     // removes all links
+
             if (cleanupPictures() != success)
                continue;
          }
+
+         setStep("refresh EPG");
 
          if (refreshEpg() != success)
             continue;
@@ -1794,6 +1879,8 @@ void cUpdate::Action()
          if (mainActPending)
          {
             // get pictures from database and copy to local FS
+
+            setStep("store images");
 
             if (storePicturesToFs() != success)
                continue;
@@ -1824,6 +1911,21 @@ void cUpdate::Action()
       }
    }
 
+   // take over the state of recordings finished just before the stop, the pending
+   //   notifications and the list of the running recordings are lost with this thread
+
+   if (dbConnected())
+   {
+      setStep("final recording state");
+      performRecordingActions(true);
+
+      if (Epg2VdrConfig.shareInWeb)
+         recordingChanged();
+
+      updatePendingRecordingInfoFiles();
+   }
+
+   setStep("close database");
    exit();     // don't call exit in dtor outside of thread!!
 
    loopActive = no;
@@ -1895,6 +1997,28 @@ void clearEpg()
 // }
 
 //***************************************************************************
+// Persist Full Reload
+//  - call it before removing the events or image links. If we don't get
+//    finished the next start has to load all events and images
+//***************************************************************************
+
+void cUpdate::persistFullReload()
+{
+   setParameter("uuid", "lastEventsUpdateAt", 0L);
+
+   vdrDb->clear();
+   vdrDb->setValue("UUID", Epg2VdrConfig.uuid);
+
+   if (vdrDb->find())
+   {
+      vdrDb->setValue("LastUpdate", 0L);
+      vdrDb->update();
+   }
+
+   vdrDb->reset();
+}
+
+//***************************************************************************
 // Refresh Epg
 //***************************************************************************
 
@@ -1921,6 +2045,7 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
    {
       tell(1, "Removing all events from epg");
 
+      persistFullReload();
       clearEpg();
 
       lastUpdateAt = 0;
@@ -1948,7 +2073,7 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
          tell(2, "Update EPG, reloading all events");
    }
 
-   for (int f = select->find(); f && dbConnected(yes); f = select->fetch())
+   for (int f = select->find(); f && !stopping() && dbConnected(yes); f = select->fetch())
    {
       struct EventUpdate
       {
@@ -2047,7 +2172,7 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
             delete schedulesLock;
 #endif
 
-            if (tries++ > maxTries)
+            if (tries++ > maxTries || stopping())
                break;
 
             tell(1, "Retrying in 1 seconds");
@@ -2185,6 +2310,15 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
    else
       tell(1, "Updated all %d channels, %d events (%d deletions) in %s",
            channels, total, dels, ms2Dur(cTimeMs::Now()-start).c_str());
+
+   if (stopping())
+   {
+      // not all channels are done, fail -> the caller keeps 'lastEventsUpdateAt' and
+      //   the changes are loaded on next start (all events on a full reload, see persistFullReload())
+
+      tell(0, "Info: EPG refresh aborted, thread stopping (%d channels processed)", channels);
+      return fail;
+   }
 
    // print sql statistic for statement debugging
 
@@ -2470,7 +2604,7 @@ int cUpdate::storePicturesToFs()
 
       free(linkdest);
 
-      if (!dbConnected())
+      if (!dbConnected() || stopping())
          break;
    }
 
@@ -2478,6 +2612,9 @@ int cUpdate::storePicturesToFs()
 
    tell(0, "Got %d images from database in %ld seconds (%d updates, %d new) and created %d links",
         count, time(0) - start, updated, count-updated, cntLinks);
+
+   if (stopping())
+      return fail;          // incomplete, caller keeps 'lastUpdateAt'
 
    return dbConnected(yes) ? success : fail;
 }
@@ -2543,7 +2680,7 @@ int cUpdate::cleanupPictures()
 
    stmt.freeResult();
 
-   while ((dirent = readdir(dir)))
+   while (!stopping() && (dirent = readdir(dir)))
    {
       // check extension
 
@@ -2596,7 +2733,7 @@ int cUpdate::cleanupPictures()
 
    // loop over all symlinks
 
-   while ((dirent = readdir(dir)))
+   while (!stopping() && (dirent = readdir(dir)))
    {
       asprintf(&pdir, "%s/%s", epgimagedir, dirent->d_name);
 
@@ -2624,5 +2761,5 @@ int cUpdate::cleanupPictures()
 
    tell(1, "Cleanup finished, removed (%d) images and (%d) symlinks", iCount, lCount);
 
-   return success;
+   return stopping() ? fail : success;
 }
