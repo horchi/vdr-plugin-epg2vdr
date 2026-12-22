@@ -259,6 +259,9 @@ int cUpdate::initDb()
    mapDb = new cDbTable(connection, "channelmap");
    if (mapDb->open() != success) return fail;
 
+   channelListDb = new cDbTable(connection, "channellist");
+   if (channelListDb->open() != success) return fail;
+
    fileDb = new cDbTable(connection, "fileref");
    if (fileDb->open() != success) return fail;
 
@@ -432,6 +435,42 @@ int cUpdate::initDb()
    updateChannelOfMap->bind("CHANNELID", cDBS::bndIn | cDBS::bndSet);
 
    status += updateChannelOfMap->prepare();
+
+   // select type, channelid, name, number, data, updsp
+   //   from channellist
+   //   order by pos
+
+   selectChannelList = new cDbStatement(channelListDb);
+
+   selectChannelList->build("select ");
+   selectChannelList->bind("TYPE", cDBS::bndOut);
+   selectChannelList->bind("CHANNELID", cDBS::bndOut, ", ");
+   selectChannelList->bind("NAME", cDBS::bndOut, ", ");
+   selectChannelList->bind("NUMBER", cDBS::bndOut, ", ");
+   selectChannelList->bind("DATA", cDBS::bndOut, ", ");
+   selectChannelList->bind("UPDSP", cDBS::bndOut, ", ");
+   selectChannelList->build(" from %s order by %s", channelListDb->TableName(),
+                            channelListDb->getField("POS")->getDbName());
+
+   status += selectChannelList->prepare();
+
+   // select distinct channelid
+   //   from timers
+   //   where (vdruuid = ? or vdruuid = 'any')
+   //     and (state is null or state not in ('D','E','F','-'))
+
+   selectTimerChannels = new cDbStatement(timerDb);
+
+   selectTimerChannels->build("select distinct ");
+   selectTimerChannels->bind("CHANNELID", cDBS::bndOut);
+   selectTimerChannels->build(" from %s where (", timerDb->TableName());
+   selectTimerChannels->bind("VDRUUID", cDBS::bndIn | cDBS::bndSet);
+   selectTimerChannels->build(" or %s = 'any') and (%s is null or %s not in ('D','E','F','-'))",
+                              timerDb->getField("VDRUUID")->getDbName(),
+                              timerDb->getField("STATE")->getDbName(),
+                              timerDb->getField("STATE")->getDbName());
+
+   status += selectTimerChannels->prepare();
 
    // select changed events
 
@@ -797,8 +836,11 @@ int cUpdate::exitDb()
    delete markUnknownChannel;        markUnknownChannel = 0;
    delete selectChannelsOfMap;       selectChannelsOfMap = 0;
    delete updateChannelOfMap;        updateChannelOfMap = 0;
+   delete selectChannelList;         selectChannelList = 0;
+   delete selectTimerChannels;       selectTimerChannels = 0;
 
    channelMapSynced = no;            // sync again after (re)connect
+   channelsCheckTrigger = yes;       //  -> and check the channellist
    delete selectComponentsOf;        selectComponentsOf = 0;
    delete selectMasterVdr;           selectMasterVdr = 0;
    delete deleteTimer;               deleteTimer = 0;
@@ -815,6 +857,7 @@ int cUpdate::exitDb()
 
    delete vdrDb;                  vdrDb = 0;
    delete mapDb;                  mapDb = 0;
+   delete channelListDb;          channelListDb = 0;
    delete fileDb;                 fileDb = 0;
    delete imageDb;                imageDb = 0;
    delete imageRefDb;             imageRefDb = 0;
@@ -1058,24 +1101,52 @@ int cUpdate::updateChannelMap()
 
    std::string group;
 
+   // group name without decoration prefix like '->' of the channels.conf (':->HD+')
+
+   auto groupName = [](const char* p) -> std::string
+   {
+      while (p && *p && strchr("->=*~ ", *p))
+         p++;
+
+      return notNull(p, "");
+   };
+
    for (const cChannel* channel = channels->First(); channel; channel = channels->Next(channel))
    {
       if (channel->GroupSep())
-      {
-         // group name without decoration prefix like '->' of the channels.conf (':->HD+')
-
-         const char* p = notNull(channel->Name(), "");
-
-         while (*p && strchr("->=*~ ", *p))
-            p++;
-
-         group = p;
-      }
+         group = groupName(channel->Name());
       else if (!isEmpty(channel->Name()))
          vdrChannels[(const char*)channel->GetChannelID().ToString()] = { channel->Name(), group };
    }
 
    channelsStateKey.Remove();
+
+   // the groups of the central channel list have priority (if there is a released one)
+
+   long listVersion {0};
+   getParameter("epgd", "channelListVersion", listVersion);
+
+   if (listVersion > 0)
+   {
+      group = "";
+      channelListDb->clear();
+
+      for (int f = selectChannelList->find(); f; f = selectChannelList->fetch())
+      {
+         if (channelListDb->hasCharValue("TYPE", 'G'))
+         {
+            group = groupName(channelListDb->getStrValue("NAME"));
+            continue;
+         }
+
+         auto it = vdrChannels.find(channelListDb->getStrValue("CHANNELID"));
+
+         if (it != vdrChannels.end())
+            it->second.group = group;
+      }
+
+      selectChannelList->freeResult();
+   }
 
    // compare with the channelmap (a channel may have rows of several sources)
 
@@ -1306,6 +1377,47 @@ void cUpdate::triggerTimerJobs()
 }
 
 //***************************************************************************
+// Trigger Channels Init
+//  - called via SVDRP
+//***************************************************************************
+
+int cUpdate::triggerChannelsInit(int force)
+{
+   if (!loopActive)
+   {
+      tell(0, "Thread not running, try to recover ...");
+      Cancel(3);
+      Start();
+   }
+
+   channelsInitForce = force;
+   channelsInitTrigger = yes;
+   waitCondition.Broadcast();                  // wakeup thread
+
+   return success;
+}
+
+//***************************************************************************
+// Trigger Channels Check
+//  - called via SVDRP
+//***************************************************************************
+
+int cUpdate::triggerChannelsCheck()
+{
+   if (!loopActive)
+   {
+      tell(0, "Thread not running, try to recover ...");
+      Cancel(3);
+      Start();
+   }
+
+   channelsCheckTrigger = yes;
+   waitCondition.Broadcast();                  // wakeup thread
+
+   return success;
+}
+
+//***************************************************************************
 // Epgd State Change
 //  - called via SVDRP
 //***************************************************************************
@@ -1485,6 +1597,19 @@ void cUpdate::Action()
       else if (dbConnected())
          updateChannelMap();
 
+      // initialize the channellist by my channels (triggered via SVDRP)
+
+      if (dbConnected() && channelsInitTrigger)
+      {
+         channelsInitTrigger = no;
+         storeChannelList(channelsInitForce);
+      }
+
+      // apply the channellist if there is a new version
+
+      if (dbConnected())
+         checkChannelList();
+
       // if (Epg2VdrConfig.shareInWeb)
       {
          // update timer - even when epgd is busy!
@@ -1514,6 +1639,20 @@ void cUpdate::Action()
             tell(2, "Updating EPG prior to 'check of timer request'");
             refreshEpg(0, na);                  // refresh EPG before performing timer jobs!
             performTimerJobs();
+         }
+      }
+
+      // load the EPG of channels added by the channellist, the refresh below loads only changes
+
+      if (dbConnected() && !addedChannels.empty())
+      {
+         std::vector<std::string> ids;
+         ids.swap(addedChannels);
+
+         for (const auto& id : ids)
+         {
+            if (!fullreload && dbConnected())
+               refreshEpg(id.c_str());
          }
       }
 

@@ -572,6 +572,11 @@ const char **cPluginEPG2VDR::SVDRPHelpPages()
       "    Trigger update of recordings",
       "STOREIFO\n"
       "    Trigger store of recordin info files",
+      "CHANNELSINIT [FORCE]\n"
+      "    Initialize the central channel list of the database by the channels of this VDR,\n"
+      "    an existing list is replaced only with FORCE",
+      "CHANNELS\n"
+      "    Check for a new version of the central channel list and apply it (if enabled for this VDR)",
       0
    };
 
@@ -614,6 +619,32 @@ cString cPluginEPG2VDR::SVDRPCommand(const char* cmd, const char* Option, int &R
    {
       oUpdate->triggerStoreInfoFiles();
       return "EPG2VDR store of info files triggert.";
+   }
+
+   // ------------------------------------
+   // initialize the central channel list by my channels
+
+   else if (strcasecmp(cmd, "CHANNELSINIT") == 0)
+   {
+      int force = !isEmpty(Option) && strcasecmp(Option, "FORCE") == 0;
+
+      if (!isEmpty(Option) && !force)
+      {
+         ReplyCode = 901;
+         return "Error: Unexpected option";
+      }
+
+      oUpdate->triggerChannelsInit(force);
+      return "EPG2VDR initialization of the channel list triggered, for the result see the log";
+   }
+
+   // ------------------------------------
+   // apply the central channel list if there is a new version
+
+   else if (strcasecmp(cmd, "CHANNELS") == 0)
+   {
+      oUpdate->triggerChannelsCheck();
+      return "EPG2VDR check of the channel list triggered";
    }
 
    // ------------------------------------

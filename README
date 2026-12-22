@@ -120,8 +120,13 @@ SVDRP Commands:
   The plugin provides SVDRP commands to control the plugin via command line or
   shell scripts.
 
-  RELOAD      - Drop the whiole EPG and reload all events from the database
-  UPDATE      - Trigger a update to load all new events from database
+  RELOAD       - Drop the whiole EPG and reload all events from the database
+  UPDATE       - Trigger a update to load all new events from database
+  CHANNELSINIT [FORCE]
+               - Initialize the central channel list of the database by the channels
+                 of this VDR, an existing list is replaced only with FORCE
+  CHANNELS     - Check for a new version of the central channel list and apply it
+                 (if enabled for this VDR)
 
 
 Installation:

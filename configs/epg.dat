@@ -255,6 +255,34 @@ Index channelmap
 }
 
 // ----------------------------------------------------------------
+// Table ChannelList
+//  - central channel list, rolled out to the VDRs by epg2vdr
+// ----------------------------------------------------------------
+
+Table channellist
+{
+   POS                  ""                                    pos          UInt         0 Primary,
+
+   INSSP                ""                                    inssp        Int          0 Meta,
+   UPDSP                ""                                    updsp        Int          0 Meta,
+
+   TYPE                 "Group, Channel"                      type         Ascii        1 Data,
+   CHANNELID            "empty for groups"                    channelid    Ascii       50 Data,
+   NAME                 ""                                    name         Ascii      100 Data,
+   NUMBER               "start number of the group, 0 none"   number       UInt         0 Data,
+   DATA                 "line of the channels.conf"           data         Ascii     2000 Data,
+}
+
+// ----------------------------------------------------------------
+// Indices for ChannelList
+// ----------------------------------------------------------------
+
+Index channellist
+{
+   channelid            ""  CHANNELID,
+}
+
+// ----------------------------------------------------------------
 // Table Vdrs
 // ----------------------------------------------------------------
 
@@ -286,6 +314,10 @@ Table vdrs
    VIDEODIR             ""  videodir             Ascii      300 Data,
    VIDEOTOTAL           ""  videototal           UInt         0 Data,
    VIDEOFREE            ""  videofree            UInt         0 Data,
+
+   CHANNELSYNC          "bitmask: 1 add+update, 2 sort, 4 delete"  channelsync  UInt  0 Data,
+   CHANNELLISTVER       "applied version of the channellist"       channellistver  Int  0 Data,
+   CHANNELSYNCSTATE     "result of the last channel sync"          channelsyncstate  Ascii  300 Data,
 }
 
 // ----------------------------------------------------------------

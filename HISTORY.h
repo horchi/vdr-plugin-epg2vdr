@@ -5,10 +5,10 @@
  *
  */
 
-#define _VERSION     "1.2.28"
+#define _VERSION     "1.2.29"
 #define VERSION_DATE "22.12.2026"
 
-#define DB_API 8
+#define DB_API 9
 
 #ifdef GIT_REV
 #  define VERSION _VERSION "-GIT" GIT_REV
@@ -18,6 +18,11 @@
 
 /*
  * ------------------------------------
+
+2026-12-22: version 1.2.29 (horchi)
+   - added: Central channel list, add, update, sort and delete the channels of the VDR (options in the webif)
+   - added: SVDRP commands CHANNELSINIT and CHANNELS
+   - change: Increased DB-API to 9, needs epgd >= 1.4.33
 
 2026-12-22: version 1.2.28 (horchi)
    - change: Timer menu, timers with childlock are hidden without valid PIN (with pin patch only)

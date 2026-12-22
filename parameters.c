@@ -49,6 +49,7 @@ cParameters::Parameter cParameters::parameters[] =
    // epgd parameters used by the plugin too
 
    { "epgd",     "manualTimer2Done",         ptBool,    "1",                        "^[01]$",               no,    yes },
+   { "epgd",     "channelListVersion",       ptTime,    "0",                        "^[0-9]{1,20}$",        yes,   no  },
 
    // recording complete check (shown in the web front end with the epgd parameters)
 
