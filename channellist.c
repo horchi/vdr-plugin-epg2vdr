@@ -783,8 +783,6 @@ bool cUpdate::isChannelInUse(const cChannels* channels, const cTimers* timers, c
 
 bool cUpdate::updateChannel(cChannel* channel, const cChannel* by, const std::string& data)
 {
-   typedef char (*Langs)[MAXLANGCODE2];
-
    const int mode = Setup.UpdateChannels;
    bool changed {false};
 
@@ -819,10 +817,42 @@ bool cUpdate::updateChannel(cChannel* channel, const cChannel* by, const std::st
 
    if (mode < 2 || (!channel->Vpid() && !channel->Apid(0) && !channel->Dpid(0)))
    {
+#if defined (APIVERSNUM) && (APIVERSNUM >= 30014)
+      typedef char (*Langs)[MAXLANGCODE2];
+
       changed |= channel->SetPids(by->Vpid(), by->Ppid(), by->Vtype(),
                                   const_cast<int*>(by->Apids()), const_cast<int*>(by->Atypes()), const_cast<Langs>(by->Alangs()),
                                   const_cast<int*>(by->Dpids()), const_cast<int*>(by->Dtypes()), const_cast<Langs>(by->Dlangs()),
                                   const_cast<int*>(by->Spids()), const_cast<Langs>(by->Slangs()), by->Tpid());
+#else
+      // VDR < 2.8.3 offers access only to the single types and languages
+
+      int atypes[MAXAPIDS+1] {};
+      int dtypes[MAXDPIDS+1] {};
+      char alangs[MAXAPIDS][MAXLANGCODE2] {};
+      char dlangs[MAXDPIDS][MAXLANGCODE2] {};
+      char slangs[MAXSPIDS][MAXLANGCODE2] {};
+
+      for (int i = 0; i < MAXAPIDS; i++)
+      {
+         atypes[i] = by->Atype(i);
+         strn0cpy(alangs[i], by->Alang(i), MAXLANGCODE2);
+      }
+
+      for (int i = 0; i < MAXDPIDS; i++)
+      {
+         dtypes[i] = by->Dtype(i);
+         strn0cpy(dlangs[i], by->Dlang(i), MAXLANGCODE2);
+      }
+
+      for (int i = 0; i < MAXSPIDS; i++)
+         strn0cpy(slangs[i], by->Slang(i), MAXLANGCODE2);
+
+      changed |= channel->SetPids(by->Vpid(), by->Ppid(), by->Vtype(),
+                                  const_cast<int*>(by->Apids()), atypes, alangs,
+                                  const_cast<int*>(by->Dpids()), dtypes, dlangs,
+                                  const_cast<int*>(by->Spids()), slangs, by->Tpid());
+#endif
 
       if (!by->Ca() || by->Ca() > CA_USER_MAX)        // others are bound to the devices of a VDR
          changed |= channel->SetCaIds(by->Caids());

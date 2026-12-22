@@ -5,7 +5,7 @@
  *
  */
 
-#define _VERSION     "1.2.29"
+#define _VERSION     "1.2.30"
 #define VERSION_DATE "22.12.2026"
 
 #define DB_API 9
@@ -18,6 +18,9 @@
 
 /*
  * ------------------------------------
+
+2026-12-22: version 1.2.30 (horchi)
+   - added: compatibility VDR < 2.8.3
 
 2026-12-22: version 1.2.29 (horchi)
    - added: Central channel list, add, update, sort and delete the channels of the VDR (options in the webif)

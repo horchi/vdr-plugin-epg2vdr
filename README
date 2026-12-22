@@ -128,6 +128,11 @@ SVDRP Commands:
   CHANNELS     - Check for a new version of the central channel list and apply it
                  (if enabled for this VDR)
 
+  The central channel list is maintained by the web interface of epgd (>= 1.4.33), there is
+  also selected per VDR if channels are added/updated, sorted and deleted. The plugin checks
+  for a new version at start and every 5 minutes, usually it is triggered by epghttpd.
+  Before each change the old list is stored as channels.conf.epg2vdr.bak (and .bak.1).
+
 
 Installation:
 -------------
