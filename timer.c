@@ -9,6 +9,7 @@
 
 #include <vdr/tools.h>
 #include <vdr/menu.h>
+#include <vdr/shutdown.h>
 
 #include "update.h"
 #include "ttools.h"
@@ -205,6 +206,9 @@ int cUpdate::stopRecordingByMainThread(int timerid)
 
    while (!pendingRecordingStops.empty())
    {
+      if (stopping())
+         return fail;               // the main thread waits for our end
+
       if (timeout.TimedOut())
       {
          tell(0, "Warning: Main thread didn't stop the recording of timer %d within %d seconds, "
@@ -327,8 +331,16 @@ int cUpdate::performTimerJobs()
    timerDb->clear();
    timerDb->setValue("VDRUUID", Epg2VdrConfig.uuid);
 
-   for (int f = selectPendingTimerActions->find(); f && dbConnected(); f = selectPendingTimerActions->fetch())
+   for (int f = selectPendingTimerActions->find(); f && dbConnected() && !stopping(); f = selectPendingTimerActions->fetch())
    {
+      if (ShutdownHandler.DoExit())
+      {
+         // VDR doesn't save its timers anymore, keep the requests for the next start
+
+         aborted = yes;
+         break;
+      }
+
       int timerid = timerDb->getIntValue("ID");
       int doneid = na;
       long eventid = timerDb->getValue("EVENTID")->isNull() ? na : timerDb->getIntValue("EVENTID");
@@ -467,7 +479,13 @@ int cUpdate::performTimerJobs()
                // force reload of events
 
                tell(0, "Info: Trigger EPG full-reload due to missing event!");
-               triggerEpgUpdate(yes);
+
+               // set the trigger directly, triggerEpgUpdate() is for other threads
+               //   (would cancel and restart us if VDR is stopping)
+
+               fullreload = yes;
+               mainActPending = yes;
+               manualTrigger = yes;
 
                continue;
             }
@@ -598,7 +616,9 @@ int cUpdate::performTimerJobs()
 
       if (stopRecording)
       {
-         stopRecordingByMainThread(timerid);
+         if (stopRecordingByMainThread(timerid) != success && stopping())
+            break;                  // not done, keep the request for the next start
+
          deleteCount++;
       }
 
@@ -1082,6 +1102,27 @@ int cUpdate::recordingChanged()
          if (timerDb->find())
          {
             tell(1, "Found timer %ld", timerDb->getIntValue("ID"));
+
+            // finished already before VDR was stopped -> the gap is behind the required length
+
+            if (rr->interrupted && !rr->finished)
+            {
+               bool wasComplete = timerDb->hasCharValue("STATE", tsFinished);
+
+               if (!wasComplete && rr->doneid != na)
+               {
+                  timerDoneDb->clear();
+                  timerDoneDb->setValue("ID", rr->doneid);
+                  wasComplete = timerDoneDb->find() && timerDoneDb->hasCharValue("STATE", tdsRecordingDone);
+                  timerDoneDb->reset();
+               }
+
+               if (wasComplete)
+               {
+                  tell(1, "Info: Recording '%s' was already complete before VDR was stopped", rr->file.c_str());
+                  rr->interrupted = false;
+               }
+            }
 
             if (timerDb->hasCharValue("STATE", tsDeleted))
                timerWasDeleted = yes;

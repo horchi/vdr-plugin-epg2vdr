@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <syslog.h>
+#include <pthread.h>
 #include <unistd.h>
 #include <errno.h>
 #include <regex.h>
@@ -48,6 +49,13 @@ void tell(int eloquence, const char* format, ...)
 {
    if (cEpgConfig::loglevel < eloquence)
       return ;
+
+   // syslog() is a cancellation point: a thread cancelled there (cThread::Cancel()
+   //   after its timeout) would never unlock logMutex and every later tell() of
+   //   any thread would block forever -> no cancellation while holding the lock
+
+   int oldCancelState;
+   pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &oldCancelState);
 
    logMutex.Lock();
 
@@ -102,6 +110,7 @@ void tell(int eloquence, const char* format, ...)
    }
 
    logMutex.Unlock();
+   pthread_setcancelstate(oldCancelState, 0);
 
    va_end(ap);
 }
