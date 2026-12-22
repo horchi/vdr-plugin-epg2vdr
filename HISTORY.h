@@ -5,8 +5,8 @@
  *
  */
 
-#define _VERSION     "1.2.27"
-#define VERSION_DATE "13.12.2026"
+#define _VERSION     "1.2.28"
+#define VERSION_DATE "22.12.2026"
 
 #define DB_API 8
 
@@ -18,6 +18,11 @@
 
 /*
  * ------------------------------------
+
+2026-12-22: version 1.2.28 (horchi)
+   - change: Timer menu, timers with childlock are hidden without valid PIN (with pin patch only)
+   - bugfix: Childlock of timers was not transferred between VDR and database (with pin patch only)
+   - bugfix: Timer menu, color buttons not updated while scrolling
 
 2026-12-13: version 1.2.27 (horchi)
    - bugfix: Database services (e.g. timer match for osd2web) reconnected on each call, blocked VDR (zapping)

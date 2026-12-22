@@ -391,6 +391,10 @@ int updateRowByTimer(cDbRow* timerRow, const cTimer* t)
    }
 
    timerRow->setValue("SOURCE", !isEmpty(source) ? source : epgs ? "epgs" : Epg2VdrConfig.uuid);
+#ifdef WITH_PIN
+   childLock = (childLock || t->FskProtection()) ? yes : no;
+#endif
+
    timerRow->setValue("CHILDLOCK", childLock);
    timerRow->setValue("AUX", t->Aux());                    // update aux also in table
 
@@ -597,6 +601,11 @@ int updateTimerObjectFromRow(cTimer* timer, cDbRow* timerRow, const cEvent* even
 
    if (!timerRow->getValue("EXPRESSION")->isNull())
       setTagTo(timer, "expression", timerRow->getStrValue("EXPRESSION"));
+
+#ifdef WITH_PIN
+   if (!timerRow->getValue("CHILDLOCK")->isNull())
+      timer->SetFskProtection(timerRow->getIntValue("CHILDLOCK"));
+#endif
 
    timer->Matches();  // adjust times of timer
 
