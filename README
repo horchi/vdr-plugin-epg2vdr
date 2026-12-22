@@ -7,8 +7,8 @@
 -             SQL/Procedures  - Christian Kaiser
 -             Documetation    - Ingo Prochaska
 -
-- Homepage:          http://projects.vdr-developer.org/projects/plg-epg2vdr
-- Latest version at: http://projects.vdr-developer.org/git/vdr-plugin-epg2vdr.git
+- Homepage:          https://github.com/horchi/vdr-plugin-epg2vdr
+- Latest version at: https://github.com/horchi/vdr-plugin-epg2vdr.git
 -
 - This software is released under the GPL, version 2 (see COPYING).
 - Additionally, compiling, linking, and/or using the OpenSSL toolkit in
@@ -89,7 +89,7 @@ Get the source from git:
 ------------------------
 
 get the source - probably done, when you reading this locally:
-	git clone http://projects.vdr-developer.org/git/vdr-plugin-epg2vdr.git
+	git clone https://github.com/horchi/vdr-plugin-epg2vdr.git
 
 update the source:
 	cd /to/your/source/epg2vdr

@@ -5,7 +5,7 @@
  *
  */
 
-#define _VERSION     "1.2.30"
+#define _VERSION     "1.2.31"
 #define VERSION_DATE "22.12.2026"
 
 #define DB_API 9
@@ -18,6 +18,9 @@
 
 /*
  * ------------------------------------
+
+2026-12-22: version 1.2.31 (horchi)
+   - change: updated README (git link)
 
 2026-12-22: version 1.2.30 (horchi)
    - added: compatibility VDR < 2.8.3
