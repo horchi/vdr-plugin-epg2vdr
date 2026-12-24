@@ -26,6 +26,7 @@ PKGCFG = $(if $(VDRDIR),$(shell pkg-config --variable=$(1) $(VDRDIR)/vdr.pc),$(s
 LIBDIR   = $(call PKGCFG,libdir)
 LOCDIR   = $(call PKGCFG,locdir)
 PLGCFG   = $(call PKGCFG,plgcfg)
+ARGSDIR  = $(or $(call PKGCFG,argsdir),/etc/vdr/conf.d)
 CONFDEST = $(call PKGCFG,configdir)/plugins/$(PLUGIN)
 
 # autodetect related plugins
@@ -108,6 +109,7 @@ SOFILE = libvdr-$(PLUGIN).so
 
 INCLUDES += $(shell $(SQLCFG) --include)
 
+DEFINES += -DVDR_ARGS_DIR='"$(ARGSDIR)"'
 DEFINES += -DEPG2VDR -DLOG_PREFIX='"$(PLUGIN): "' $(USES)
 
 ifdef GIT_REV

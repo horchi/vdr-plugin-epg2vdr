@@ -26,6 +26,12 @@
 
 #define EPGDNAME "epgd"
 
+#ifndef VDR_ARGS_DIR
+#  define VDR_ARGS_DIR "/etc/vdr/conf.d"
+#endif
+
+const int defaultSvdrpPort = 6419;
+
 #if defined(APIVERSNUM) && APIVERSNUM < 20304
 #error "VDR-2.3.4 API version or greater is required!"
 #endif
@@ -232,6 +238,7 @@ class cUpdate : public cThread, public cStatus, public cParameters
       int storePicturesToFs();
       int cleanupPictures();
       int getOsd2WebPort();
+      int getSvdrpPort();
 
       tChannelID toChanID(const char* chanIdStr)
       {

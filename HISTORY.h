@@ -5,8 +5,8 @@
  *
  */
 
-#define _VERSION     "1.2.31"
-#define VERSION_DATE "22.12.2026"
+#define _VERSION     "1.2.32"
+#define VERSION_DATE "23.12.2026"
 
 #define DB_API 9
 
@@ -18,6 +18,9 @@
 
 /*
  * ------------------------------------
+
+2026-12-23: version 1.2.32 (horchi)
+   - change: SVDRP port of the VDR is detected automatically
 
 2026-12-22: version 1.2.31 (horchi)
    - change: updated README (git link)

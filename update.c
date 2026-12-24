@@ -6,10 +6,13 @@
  */
 
 #include <locale.h>
+#include <fstream>
 #include <set>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
+#include <vdr/args.h>
 #include <vdr/videodir.h>
 #include <vdr/tools.h>
 
@@ -796,10 +799,14 @@ int cUpdate::initDb()
       if (osd2WebPort != na)
          vdrDb->setValue("OSD2WEBP", osd2WebPort);
 
-      // set svdrp port if uninitialized, we can't query ther actual port from VDR :(
+      // set svdrp port, if unknown keep the port of the table
 
-      if (vdrDb->getIntValue("SVDRP") == 0)
-         vdrDb->setValue("SVDRP", 6419);   // #TODO -> plugin-setup?!
+      int svdrpPort = getSvdrpPort();
+
+      if (svdrpPort != na)
+         vdrDb->setValue("SVDRP", svdrpPort);
+      else if (vdrDb->getIntValue("SVDRP") == 0)
+         vdrDb->setValue("SVDRP", defaultSvdrpPort);
 
       vdrDb->store();
       updateVdrData();
@@ -936,7 +943,68 @@ int cUpdate::checkConnection(int& timeout)
 }
 
 //***************************************************************************
-// Is Handler Master
+// Get SVDRP Port
+//  - VDR don't provide the port to the plugins, therefore check the arguments
+//    the same way VDR does: the command line or, if VDR is started without
+//    arguments, the files of the args directory (conf.d)
+//  - returns 'na' if the arguments can't be read
+//***************************************************************************
+
+int cUpdate::getSvdrpPort()
+{
+   std::vector<std::string> args;
+   std::ifstream cmdline("/proc/self/cmdline", std::ios::binary);
+
+   for (std::string arg; std::getline(cmdline, arg, '\0'); )
+      args.push_back(arg);
+
+   if (args.empty())
+   {
+      tell(0, "Warning: Can't read the command line of VDR, SVDRP port unknown");
+      return na;
+   }
+
+   if (args.size() == 1)
+   {
+      cArgs vdrArgs(args[0].c_str());
+
+      if (vdrArgs.ReadDirectory(VDR_ARGS_DIR))
+         args.assign(vdrArgs.GetArgv(), vdrArgs.GetArgv() + vdrArgs.GetArgc());
+
+      if (args.size() == 1)
+      {
+         tell(0, "Info: No VDR arguments found in '%s', SVDRP port unknown", VDR_ARGS_DIR);
+         return na;
+      }
+   }
+
+   int port = defaultSvdrpPort;
+
+   for (size_t i = 1; i < args.size(); i++)
+   {
+      const std::string& arg = args[i];
+      std::string value;
+
+      if (arg == "-p" || arg == "--port")
+         value = i+1 < args.size() ? args[++i] : "";
+      else if (arg.compare(0, 7, "--port=") == 0)
+         value = arg.substr(7);
+      else if (arg.compare(0, 2, "-p") == 0)
+         value = arg.substr(2);
+      else
+         continue;
+
+      if (isnumber(value.c_str()))
+         port = atoi(value.c_str());
+   }
+
+   tell(1, "SVDRP port of VDR is %d", port);
+
+   return port;
+}
+
+//***************************************************************************
+// Get osd2web Port
 //***************************************************************************
 
 int cUpdate::getOsd2WebPort()
