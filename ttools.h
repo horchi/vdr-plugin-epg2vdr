@@ -35,3 +35,7 @@ int updateRowByTimer(cDbRow* timerDb, const cTimer* t);
 
 cEpgTimer* newTimerObjectFromRow(cDbRow* timerRow, cDbRow* vdrRow);
 int updateTimerObjectFromRow(cTimer* timer, cDbRow* timerRow, const cEvent* event);
+
+bool isVpsWanted(const cTimer* timer);
+bool setVpsOfTimer(cTimer* timer, const cEvent* event, bool wanted, bool resetTimes);
+int adjustVpsTimers(cTimers* timers, const tChannelID* channelId = nullptr);

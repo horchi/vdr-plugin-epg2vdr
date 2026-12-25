@@ -85,6 +85,25 @@ Setup Menu:
       Schedule automatic boot for EPG update
 
 
+VPS:
+----
+
+  VPS can be used for the events of epgd, the plugin takes over the running status
+  of the DVB stream (EIT present/following) to the events of the database.
+
+  - Set VPS for the timer or the search timer, or enable it per channel in the
+    channelmap of epgd (>= 1.4.40) as default for new timers
+  - The timer starts at the VPS time, the margins of the VDR are not used
+  - As long as the event has no VPS time the timer is a normal one (with margins),
+    it is switched to VPS automatically as soon as the VPS time is available
+    (not for repeating timers)
+  - The VDR has to receive the channel before the start, see 'VPS margin' in the
+    recording setup of the VDR. The option 'Use VPS' there isn't needed.
+  - If the station doesn't transmit the running status a VPS timer does NOT record!
+    Changes of the running status are logged (log level 1) for events with a timer:
+      VPS, running status of event ... changed from 0 to 4    (4 = running)
+
+
 Get the source from git:
 ------------------------
 

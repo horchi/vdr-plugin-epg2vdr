@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <libsi/descriptor.h>
+
 #include "lib/vdrlocks.h"
 #include "update.h"
 
@@ -83,6 +85,11 @@ class cMutexTry
 class cEpgHandlerInstance
 {
    public:
+
+      // VPS: only the running status is taken from the EIT, nothing is written to the database
+      //   (standby or no database connection)
+
+      bool statusOnly {false};
 
       cEpgHandlerInstance()
       {
@@ -982,21 +989,66 @@ class cEpg2VdrEpgHandler : public cEpgHandler
          if (getExternalIdOfChannel(&tmp) == "")
             return Epg2VdrConfig.blacklist;
 
-         // ingnore - wenn nicht aktiv
+         // nicht aktiv oder keine DB Verbindung -> nur den Running-Status (VPS) übernehmen,
+         //   die Events werden in IsUpdate() verworfen
 
-         if (!active)
-            return true;
-
-         // Handler check - only to check if the DB connection is fine
-
-         if (getHandler()->IgnoreChannel(Channel))
-            return true;
+         cEpgHandlerInstance* h = getHandler();
+         h->statusOnly = !active || h->IgnoreChannel(Channel);
 
          return false;
       }
 
+      //***************************************************************************
+      // Handle EIT Event
+      //   - VDR can't assign the EIT events to our events (different event ids),
+      //     so take over the running status and the 'seen' state for VPS here
+      //   - called with write lock on the schedules
+      //***************************************************************************
+
+      virtual bool HandleEitEvent(cSchedule* Schedule, const SI::EIT::Event* EitEvent, uchar TableID, uchar Version)
+      {
+         tChannelID channelId = Schedule->ChannelID();
+
+         if (getExternalIdOfChannel(&channelId) == "")
+            return false;
+
+         cEvent* event = findEventOf(Schedule, EitEvent);
+
+         if (!event)
+            return false;
+
+         event->SetSeen();
+
+         if (TableID != 0x4E)     // only present/following of the actual transponder is reliable
+            return false;
+
+         int status = EitEvent->getRunningStatus();
+
+         if (status < SI::RunningStatusNotRunning || status > SI::RunningStatusRunning)
+            return false;
+
+         // 'not running' only for events which have been running before, some stations send it for
+         //   the upcoming or a pausing event (see cEIT of VDR) and VDR would expire the timer
+
+         if (status == SI::RunningStatusNotRunning && event->RunningStatus() <= SI::RunningStatusPausing)
+            return false;
+
+         if (event->RunningStatus() != status && event->HasTimer())
+            tell(1, "Handler: VPS, running status of event %u '%s' changed from %d to %d",
+                 event->EventID(), event->Title(), event->RunningStatus(), status);
+
+         Schedule->SetRunningStatus(event, status);
+
+         return false;            // continue with the normal processing
+      }
+
       virtual bool HandledExternally(const cChannel* Channel)
       {
+         tChannelID id = Channel->GetChannelID();
+
+         if (getHandler()->statusOnly && getExternalIdOfChannel(&id) != "")
+            return true;
+
          if (getHandler()->HandledExternally(Channel))
             return true;
 
@@ -1044,8 +1096,11 @@ class cEpg2VdrEpgHandler : public cEpgHandler
 
       virtual bool IsUpdate(tEventID EventID, time_t StartTime, uchar TableID, uchar Version)
       {
-
          cEpgHandlerInstance* h = getHandler();
+
+         if (h->statusOnly)
+            return false;
+
          return h->IsUpdate(EventID, StartTime, TableID, Version);
       }
 
@@ -1154,6 +1209,94 @@ class cEpg2VdrEpgHandler : public cEpgHandler
       }
 
    private:
+
+      //***************************************************************************
+      // VPS Time Of EIT Event (PDC descriptor), 0 if not available
+      //***************************************************************************
+
+      static time_t vpsTimeOf(const SI::EIT::Event* EitEvent)
+      {
+         time_t vps = 0;
+         time_t startTime = EitEvent->getStartTime();
+         SI::Loop::Iterator it;
+         SI::Descriptor* d;
+
+         while (!vps && (d = const_cast<SI::EIT::Event*>(EitEvent)->eventDescriptors.getNext(it)))
+         {
+            if (d->getDescriptorTag() == SI::PDCDescriptorTag)
+            {
+               SI::PDCDescriptor* pd = (SI::PDCDescriptor*)d;
+
+               // skip service codes (no valid date/time)
+
+               if (pd->getMonth() >= 1 && pd->getMonth() <= 12 && pd->getDay() >= 1
+                   && pd->getHour() < 24 && pd->getMinute() < 60)
+               {
+                  struct tm t {};
+
+                  localtime_r(&startTime, &t);
+
+                  if (t.tm_mon == 11 && pd->getMonth() == 1)
+                     t.tm_year++;
+                  else if (t.tm_mon == 0 && pd->getMonth() == 12)
+                     t.tm_year--;
+
+                  t.tm_mon = pd->getMonth() - 1;
+                  t.tm_mday = pd->getDay();
+                  t.tm_hour = pd->getHour();
+                  t.tm_min = pd->getMinute();
+                  t.tm_sec = 0;
+                  t.tm_isdst = -1;
+                  vps = mktime(&t);
+               }
+            }
+
+            delete d;
+         }
+
+         return vps;
+      }
+
+      //***************************************************************************
+      // Find Event Of EIT Event
+      //   by VPS time (nearest start time if ambiguous), otherwise by start time
+      //***************************************************************************
+
+      static cEvent* findEventOf(const cSchedule* schedule, const SI::EIT::Event* EitEvent)
+      {
+         const cEvent* event = nullptr;
+         time_t startTime = EitEvent->getStartTime();
+
+         if (startTime <= 0)
+            return nullptr;
+
+         time_t vps = vpsTimeOf(EitEvent);
+
+         if (vps)
+         {
+            for (const cEvent* e = schedule->Events()->First(); e; e = schedule->Events()->Next(e))
+            {
+               if (e->Vps() == vps
+                   && (!event || std::abs(e->StartTime() - startTime) < std::abs(event->StartTime() - startTime)))
+                  event = e;
+            }
+         }
+
+         if (!event)
+         {
+#if APIVERSNUM > 20501
+            event = schedule->GetEventByTime(startTime);
+#else
+            event = schedule->GetEvent(0, startTime);
+#endif
+            // an other VPS time -> an other event
+
+            if (event && vps && event->Vps() && event->Vps() != vps)
+               event = nullptr;
+         }
+
+         return const_cast<cEvent*>(event);
+      }
 
       std::string getExternalIdOfChannel(tChannelID* channelId)
       {

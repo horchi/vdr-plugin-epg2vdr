@@ -21,6 +21,7 @@
 #include "epg2vdr.h"
 #include "update.h"
 #include "handler.h"
+#include "ttools.h"
 
 //***************************************************************************
 // EPG Sanitizer
@@ -2022,6 +2023,7 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
             {
                const cEvent* event;
                cTimer* timer = 0;
+               int runningStatus = SI::RunningStatusUndefined;
 
                // get event / timer
 
@@ -2050,11 +2052,13 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
                   if (timer)
                      timer->SetEvent(0);
 
+                  runningStatus = event->RunningStatus();      // needed for VPS
                   s->DelEvent((cEvent*)event);
                }
 
                if (!upd.remove)
                {
+                  upd.event->SetRunningStatus(runningStatus);
                   event = s->AddEvent(upd.event);
                   upd.event = nullptr;            // now owned by the schedule
                }
@@ -2080,6 +2084,7 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
 
             // Kanal fertig machen ..
 
+            timerChanges += adjustVpsTimers(timers, &channelId);
             s->Sort();
             s->SetModified();
 

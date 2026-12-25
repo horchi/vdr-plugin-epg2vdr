@@ -560,7 +560,15 @@ int cUpdate::performTimerJobs()
 
             // update the timer with data from timers table ...
 
+            const bool hadVps = timer->HasFlags(tfVps);
+            const int oldStart = timer->Start();
+            const int oldStop = timer->Stop();
+            const time_t oldDay = timer->Day();
+
             updateTimerObjectFromRow(timer, timerDb->getRow(), event);
+
+            const bool wantVps = timerDb->getValue("VPS")->isNull() ? isVpsWanted(timer) : timerDb->getIntValue("VPS") != 0;
+            const bool sameTimes = timer->Start() == oldStart && timer->Stop() == oldStop && timer->Day() == oldDay;
 
             // add / store ...
 
@@ -589,6 +597,10 @@ int cUpdate::performTimerJobs()
 
                modifyCount++;
             }
+
+            // VPS needs the times of the event, back to the margins if VPS was switched off (and times not edited)
+
+            setVpsOfTimer(timer, event, wantVps, hadVps && (sameTimes || requetedAction == taAdjust));
 
             timers->SetModified();
             aux = notNull(timer->Aux(), "");
@@ -968,7 +980,10 @@ int cUpdate::updateTimerTable()
       // taAdjust), the adjust job stores the new EVTSTARTTIME. A timer moved to an other time or
       // channel (e.g. edited at the VDR) takes the event of the VDR.
 
-      bool dbEventInWindow = dbEvtStart >= timerDb->getIntValue("_STARTTIME")
+      // VPS timers start at the VPS time, the event itself may start (a bit) earlier
+
+      long windowStart = timerDb->getIntValue("_STARTTIME") - (timerDb->getIntValue("VPS") ? tmeSecondsPerHour : 0);
+      bool dbEventInWindow = dbEvtStart >= windowStart
          && dbEvtStart < timerDb->getIntValue("_ENDTIME");
 
       if (dbEventId > 0 && dbEventInWindow && dbChannelId == notNull(timerDb->getStrValue("CHANNELID")))

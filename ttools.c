@@ -349,7 +349,7 @@ int updateRowByTimer(cDbRow* timerRow, const cTimer* t)
    timerRow->setValue("WEEKDAYS", t->WeekDays());
    timerRow->setValue("PRIORITY", t->Priority());
    timerRow->setValue("LIFETIME", t->Lifetime());
-   timerRow->setValue("VPS", t->HasFlags(tfVps) ? yes : no);
+   timerRow->setValue("VPS", isVpsWanted(t) ? yes : no);
    timerRow->setValue("ACTIVE", t->HasFlags(tfActive) ? yes : no);
 
    timerRow->setValue("DIRECTORY", directory);
@@ -610,4 +610,123 @@ int updateTimerObjectFromRow(cTimer* timer, cDbRow* timerRow, const cEvent* even
    timer->Matches();  // adjust times of timer
 
    return done;
+}
+
+//***************************************************************************
+// VPS Wanted
+//   - VPS timer or timer waiting for the VPS time of its event (tag 'vpswait')
+//***************************************************************************
+
+bool isVpsWanted(const cTimer* timer)
+{
+   int wait = no;
+
+   contentOfTag(timer, "vpswait", wait);
+
+   return timer->HasFlags(tfVps) || wait;
+}
+
+//***************************************************************************
+// Set VPS Of Timer
+//   - VDR assigns a VPS timer only to a event with exactly the start time of
+//     the timer as VPS time, therefore flag and times have to be set together
+//   - events without VPS time (e.g. not merged with the DVB event up to now) get
+//     a normal timer, marked by the tag 'vpswait' to enable VPS later
+//   - resetTimes: set the times by the event (incl. margins) if VPS isn't used
+//***************************************************************************
+
+bool setVpsOfTimer(cTimer* timer, const cEvent* event, bool wanted, bool resetTimes)
+{
+   if (!event || timer->Recording() || !timer->IsSingleEvent())
+      return false;
+
+   const bool useVps = wanted && event->Vps();
+   const bool wait = wanted && !useVps;
+   int tagWait = no;
+   bool changed = false;
+
+   contentOfTag(timer, "vpswait", tagWait);
+
+   if (!!tagWait != wait)
+   {
+      if (wait)
+         setTagTo(timer, "vpswait", yes);
+      else
+      {
+         char aux[10000+TB] {};
+
+         snprintf(aux, sizeof(aux), "%s", timer->Aux());
+         removeTag(aux, "vpswait");
+         timer->SetAux(aux);
+      }
+
+      changed = true;
+   }
+
+   if (!!timer->HasFlags(tfVps) != useVps)
+   {
+      if (useVps)
+         timer->SetFlags(tfVps);
+      else
+         timer->ClrFlags(tfVps);
+
+      changed = true;
+   }
+
+   if (useVps || resetTimes)
+   {
+      time_t start = useVps ? event->Vps() : event->StartTime() - Setup.MarginStart * tmeSecondsPerMinute;
+      time_t stop = useVps ? event->EndTime() : event->EndTime() + Setup.MarginStop * tmeSecondsPerMinute;
+      struct tm tmStart {};
+      struct tm tmStop {};
+
+      localtime_r(&start, &tmStart);
+      localtime_r(&stop, &tmStop);
+
+      const int startHhMm = tmStart.tm_hour * 100 + tmStart.tm_min;
+      const int stopHhMm = tmStop.tm_hour * 100 + tmStop.tm_min;
+      const time_t day = cTimer::SetTime(start, 0);
+
+      if (timer->Start() != startHhMm || timer->Stop() != stopHhMm || timer->Day() != day)
+      {
+         timer->SetDay(day);
+         timer->SetStart(startHhMm);
+         timer->SetStop(stopHhMm);
+         changed = true;
+      }
+   }
+
+   if (changed)
+   {
+      timer->Matches();     // adjust times of timer
+      tell(1, "Timer (%d) '%s' VPS %s", getTimerIdOf(timer), timer->File(),
+           useVps ? "active" : wait ? "requested, event without VPS time" : "off");
+   }
+
+   return changed;
+}
+
+//***************************************************************************
+// Adjust VPS Timers
+//   - take over added, changed or removed VPS times of the events
+//   - timers have to be locked for write and schedules at least for read
+//***************************************************************************
+
+int adjustVpsTimers(cTimers* timers, const tChannelID* channelId)
+{
+   int count = 0;
+
+   for (cTimer* timer = timers->First(); timer; timer = timers->Next(timer))
+   {
+      if (!timer->Local() || !timer->Event() || !timer->Channel())
+         continue;
+
+      if (channelId && !(timer->Channel()->GetChannelID() == *channelId))
+         continue;
+
+      if (isVpsWanted(timer) && setVpsOfTimer(timer, timer->Event(), true, timer->HasFlags(tfVps)))
+         count++;
+   }
+
+   return count;
 }

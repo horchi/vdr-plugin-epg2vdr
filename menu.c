@@ -356,7 +356,7 @@ int cMenuDb::initDb()
    status += selectDoubleRecordings->prepare();
 
    // ----------
-   // select channelname
+   // select channelname, vps
    //   from channelmap
    //   where channelid = ?
 
@@ -364,6 +364,7 @@ int cMenuDb::initDb()
 
    selectChannelFromMap->build("select ");
    selectChannelFromMap->bind("CHANNELNAME", cDBS::bndOut);
+   selectChannelFromMap->bind("VPS", cDBS::bndOut, ", ");
    selectChannelFromMap->build(" from %s where ", mapDb->TableName());
    selectChannelFromMap->bind("CHANNELID", cDBS::bndIn | cDBS::bndSet);
 
@@ -764,6 +765,22 @@ int cMenuDb::createTimer(cDbRow* timerRow, const char* destUuid, int type)
    timerDb->setCharValue("ACTION", taCreate);
    timerDb->setValue("SOURCE", Epg2VdrConfig.uuid);
    timerDb->setValue("NAMINGMODE", tnmAuto);
+
+   // use VPS if enabled for the channel (at least one of its sources in the channelmap)
+
+   if (type != ttView)
+   {
+      mapDb->clear();
+      mapDb->setValue("CHANNELID", timerRow->getStrValue("CHANNELID"));
+
+      for (int f = selectChannelFromMap->find(); f; f = selectChannelFromMap->fetch())
+      {
+         if (mapDb->getIntValue("VPS"))
+            timerDb->setValue("VPS", yes);
+      }
+
+      selectChannelFromMap->freeResult();
+   }
 
    if (manualTimer2Done && type != ttView)
    {
