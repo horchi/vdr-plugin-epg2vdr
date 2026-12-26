@@ -792,16 +792,7 @@ int cUpdate::initDb()
 
       // register me to the vdrs table
 
-      int devCount = 0;
       char* v;
-
-      for (int i = 0; i < cDevice::NumDevices(); i++)
-      {
-         const cDevice* device = cDevice::GetDevice(i);
-
-         if (device && device->NumProvidedSystems())
-            devCount ++;
-      }
 
       asprintf(&v, "vdr %s epg2vdr %s (%s)", VDRVERSION, VERSION, VERSION_DATE);
 
@@ -813,7 +804,7 @@ int cUpdate::initDb()
       vdrDb->setValue("VERSION", v);
       vdrDb->setValue("STATE", "attached");
       vdrDb->setValue("MASTER", "n");
-      vdrDb->setValue("TUNERCOUNT", devCount);
+      vdrDb->setValue("TUNERCOUNT", getTunerCount());
       vdrDb->setValue("SHAREINWEB", Epg2VdrConfig.shareInWeb);
       vdrDb->setValue("USECOMMONRECFOLDER", Epg2VdrConfig.useCommonRecFolder);
 
@@ -1143,6 +1134,7 @@ int cUpdate::isHandlerMaster()
 
    vdrDb->setValue("STATE", "attached");
    vdrDb->setCharValue("MASTER", flag);
+   vdrDb->setValue("TUNERCOUNT", getTunerCount());   // may be overwritten by a second VDR instance
    vdrDb->store();
 
    // set handler state
@@ -1322,6 +1314,25 @@ int cUpdate::updateChannelMap()
 
 //    vdrDb->reset();
 // }
+
+// ***************************************************************************
+// Get Tuner Count
+// ***************************************************************************
+
+int cUpdate::getTunerCount()
+{
+   int count {0};
+
+   for (int i = 0; i < cDevice::NumDevices(); i++)
+   {
+      const cDevice* device = cDevice::GetDevice(i);
+
+      if (device && device->NumProvidedSystems())
+         count++;
+   }
+
+   return count;
+}
 
 // ***************************************************************************
 // Update VDR Data

@@ -226,6 +226,7 @@ class cUpdate : public cThread, public cStatus, public cParameters
       bool updateChannel(cChannel* channel, const cChannel* by, const std::string& data);
       int backupChannels(cChannels* channels);
 #endif
+      int getTunerCount();
       void updateVdrData();
       int updateRecFolderOption();
       int dbConnected(int force = no)

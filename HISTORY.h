@@ -5,7 +5,7 @@
  *
  */
 
-#define _VERSION     "1.2.34"
+#define _VERSION     "1.2.35"
 #define VERSION_DATE "26.12.2026"
 
 #define DB_API 9
@@ -18,6 +18,9 @@
 
 /*
  * ------------------------------------
+
+2026-12-26: version 1.2.35 (horchi)
+   - bugfix: Wrong tuner count (false timer conflicts) after start of a second VDR instance
 
 2026-12-26: version 1.2.34 (horchi)
    - change: VPS, more reliable detection of the running event (by DVB event id)
