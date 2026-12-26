@@ -101,7 +101,8 @@ VPS:
     recording setup of the VDR. The option 'Use VPS' there isn't needed.
   - If the station doesn't transmit the running status a VPS timer does NOT record!
     Changes of the running status are logged (log level 1) for events with a timer:
-      VPS, running status of event ... changed from 0 to 4    (4 = running)
+      VPS, running status of event ... changed from 0 to 4 (dvb event ..., found by id)
+    4 = running, 'found by' shows if the event was assigned by its DVB event id or by its time
 
 
 Get the source from git:

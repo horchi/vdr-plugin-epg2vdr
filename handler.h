@@ -1012,7 +1012,14 @@ class cEpg2VdrEpgHandler : public cEpgHandler
          if (getExternalIdOfChannel(&channelId) == "")
             return false;
 
-         cEvent* event = findEventOf(Schedule, EitEvent);
+         bool byId {true};
+         cEvent* event = findEventById(Schedule, EitEvent);
+
+         if (!event)
+         {
+            byId = false;
+            event = findEventByTime(Schedule, EitEvent);
+         }
 
          if (!event)
             return false;
@@ -1034,8 +1041,9 @@ class cEpg2VdrEpgHandler : public cEpgHandler
             return false;
 
          if (event->RunningStatus() != status && event->HasTimer())
-            tell(1, "Handler: VPS, running status of event %u '%s' changed from %d to %d",
-                 event->EventID(), event->Title(), event->RunningStatus(), status);
+            tell(1, "Handler: VPS, running status of event %u '%s' changed from %d to %d (dvb event %u, found by %s)",
+                 event->EventID(), event->Title(), event->RunningStatus(), status,
+                 (uint)EitEvent->getEventId(), byId ? "id" : "time");
 
          Schedule->SetRunningStatus(event, status);
 
@@ -1200,6 +1208,24 @@ class cEpg2VdrEpgHandler : public cEpgHandler
          return success;
       }
 
+      //***************************************************************************
+      // DVB Events, channel id -> DVB event id -> event of the VDR schedule
+      //***************************************************************************
+
+      struct DvbEvent
+      {
+         tEventID useId {0};
+         time_t startTime {0};
+      };
+
+      typedef std::map<std::string,std::map<tEventID,DvbEvent>> DvbEvents;
+
+      void setDvbEvents(DvbEvents& events)
+      {
+         cMutexLock lock(&dvbEventsMutex);
+         dvbEvents.swap(events);
+      }
+
       static cEpg2VdrEpgHandler* getSingleton()
       {
          if (!singleton)
@@ -1258,11 +1284,55 @@ class cEpg2VdrEpgHandler : public cEpgHandler
       }
 
       //***************************************************************************
-      // Find Event Of EIT Event
+      // Find Event Of EIT Event by the DVB event id
+      //***************************************************************************
+
+      cEvent* findEventById(const cSchedule* schedule, const SI::EIT::Event* EitEvent)
+      {
+         const int maxDelay {6 * 60 * 60};
+         DvbEvent dvbEvent;
+
+         {
+            cMutexLock lock(&dvbEventsMutex);
+
+            auto channelIt = dvbEvents.find((const char*)schedule->ChannelID().ToString());
+
+            if (channelIt == dvbEvents.end())
+               return nullptr;
+
+            auto it = channelIt->second.find(EitEvent->getEventId());
+
+            if (it == channelIt->second.end())
+               return nullptr;
+
+            dvbEvent = it->second;
+         }
+
+         // the stations reuse the ids
+
+         if (std::abs(dvbEvent.startTime - EitEvent->getStartTime()) > maxDelay)
+            return nullptr;
+
+#if APIVERSNUM > 20501
+         const cEvent* event = schedule->GetEventById(dvbEvent.useId);
+#else
+         const cEvent* event = schedule->GetEvent(dvbEvent.useId);
+#endif
+
+         // more than one DVB event can be merged to the same event, only one of them is in the schedule
+
+         if (event && event->StartTime() != dvbEvent.startTime)
+            return nullptr;
+
+         return const_cast<cEvent*>(event);
+      }
+
+      //***************************************************************************
+      // Find Event Of EIT Event by time (fallback, e.g. event not merged yet)
       //   by VPS time (nearest start time if ambiguous), otherwise by start time
       //***************************************************************************
 
-      static cEvent* findEventOf(const cSchedule* schedule, const SI::EIT::Event* EitEvent)
+      static cEvent* findEventByTime(const cSchedule* schedule, const SI::EIT::Event* EitEvent)
       {
          const cEvent* event = nullptr;
          time_t startTime = EitEvent->getStartTime();
@@ -1331,6 +1401,8 @@ class cEpg2VdrEpgHandler : public cEpgHandler
       int active {false};
       cMutex mapMutex;
       cMutexTry handlerMutex;
+      DvbEvents dvbEvents;
+      cMutex dvbEventsMutex;
 
       static cEpg2VdrEpgHandler* singleton;
 };

@@ -5,8 +5,8 @@
  *
  */
 
-#define _VERSION     "1.2.33"
-#define VERSION_DATE "25.12.2026"
+#define _VERSION     "1.2.34"
+#define VERSION_DATE "26.12.2026"
 
 #define DB_API 9
 
@@ -18,6 +18,9 @@
 
 /*
  * ------------------------------------
+
+2026-12-26: version 1.2.34 (horchi)
+   - change: VPS, more reliable detection of the running event (by DVB event id)
 
 2026-12-25: version 1.2.33 (horchi)
    - added: VPS support for the events of epgd

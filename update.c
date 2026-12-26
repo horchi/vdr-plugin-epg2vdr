@@ -550,6 +550,28 @@ int cUpdate::initDb()
 
    status += selectAllEvents->prepare();
 
+   // select the DVB event ids of the active events
+
+   selectDvbEvents = new cDbStatement(useeventsDb);
+
+   // select cnt_channelid, cnt_eventid, cnt_useid, cnt_starttime from useevents
+   //      where cnt_source = 'vdr'
+   //        and updflg in (.....)
+   //        and cnt_starttime > unix_timestamp() - 86400
+
+   selectDvbEvents->build("select ");
+   selectDvbEvents->bind("CHANNELID", cDBS::bndOut);
+   selectDvbEvents->bind("CNTEVENTID", cDBS::bndOut, ", ");
+   selectDvbEvents->bind("USEID", cDBS::bndOut, ", ");
+   selectDvbEvents->bind("STARTTIME", cDBS::bndOut, ", ");
+   selectDvbEvents->build(" from %s where ", useeventsDb->TableName());
+   selectDvbEvents->build("%s = 'vdr' and %s in (%s) and %s > unix_timestamp() - 86400",
+                          useeventsDb->getField("CNTSOURCE")->getDbName(),
+                          useeventsDb->getField("UPDFLG")->getDbName(), Us::getVisible(),
+                          useeventsDb->getField("STARTTIME")->getDbName());
+
+   status += selectDvbEvents->prepare();
+
    // ...
 
    // select stream, type, lang, description
@@ -817,6 +839,9 @@ int cUpdate::initDb()
    if (status == success)
       status += cEpg2VdrEpgHandler::getSingleton()->updateExternalIdsMap(mapDb);
 
+   if (status == success)
+      loadDvbEvents();
+
    return status;
 }
 
@@ -839,6 +864,7 @@ int cUpdate::exitDb()
    delete selectUpdEvents;           selectUpdEvents = 0;
    delete selectEventById;           selectEventById = 0;
    delete selectAllEvents;           selectAllEvents = 0;
+   delete selectDvbEvents;           selectDvbEvents = 0;
    delete selectAllChannels;         selectAllChannels = 0;
    delete selectChannelById;         selectChannelById = 0;
    delete markUnknownChannel;        markUnknownChannel = 0;
@@ -2126,6 +2152,7 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
    }
 
    select->freeResult();
+   loadDvbEvents();
 
    if (timerChanges)
    {
@@ -2148,6 +2175,43 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
       connection->showStat("refresh");
 
    return dbConnected(yes) ? success : fail;
+}
+
+//***************************************************************************
+// Load DVB Events
+//   - DVB event ids of the merged events, used by the handler to assign
+//     the EIT events (running status, VPS)
+//   - load always all, the refresh gets only the changes (even after restart)
+//***************************************************************************
+
+int cUpdate::loadDvbEvents()
+{
+   int count = 0;
+   cEpg2VdrEpgHandler::DvbEvents events;
+
+   if (!dbConnected())
+      return fail;
+
+   useeventsDb->clear();
+
+   for (int f = selectDvbEvents->find(); f; f = selectDvbEvents->fetch())
+   {
+      auto& event = events[useeventsDb->getStrValue("CHANNELID")][(tEventID)useeventsDb->getBigintValue("CNTEVENTID")];
+
+      event.useId = useeventsDb->getIntValue("USEID");
+      event.startTime = useeventsDb->getIntValue("STARTTIME");
+      count++;
+   }
+
+   selectDvbEvents->freeResult();
+
+   if (!dbConnected())           // incomplete, keep the last one
+      return fail;
+
+   cEpg2VdrEpgHandler::getSingleton()->setDvbEvents(events);
+   tell(2, "Loaded %d DVB event ids", count);
+
+   return success;
 }
 
 //***************************************************************************

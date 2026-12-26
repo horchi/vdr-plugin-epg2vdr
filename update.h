@@ -233,6 +233,7 @@ class cUpdate : public cThread, public cStatus, public cParameters
       int checkConnection(int& timeout);
 
       int refreshEpg(const char* channelid = 0, int maxTries = 5);
+      int loadDvbEvents();
       cEvent* createEventFromRow(const cDbRow* row);
       int lookupVdrEventOf(int eId, const char* cId);
       int storePicturesToFs();
@@ -337,6 +338,7 @@ class cUpdate : public cThread, public cStatus, public cParameters
       cDbStatement* selectAllImages {};
       cDbStatement* selectUpdEvents {};
       cDbStatement* selectAllEvents {};
+      cDbStatement* selectDvbEvents {};
       cDbStatement* selectEventById {};
       cDbStatement* selectAllChannels {};
       cDbStatement* selectChannelById {};
