@@ -5,6 +5,9 @@
  *
  */
 
+#include <sys/stat.h>
+#include <algorithm>
+
 #include <vdr/tools.h>
 #include <vdr/menu.h>
 #include <vdr/shutdown.h>
@@ -114,6 +117,37 @@ int RecLengthInSecs(const cRecording* pRecording)
 // }
 
 //***************************************************************************
+// Resume Gap Of
+//  - VDR continues a recording always with a further file, therefore the previous
+//    one was written last when the recording was interrupted
+//  returns the length of the gap in seconds or 'na' if the recording isn't a continued one
+//***************************************************************************
+
+static int resumeGapOf(const std::string& recDir)
+{
+   struct stat sb;
+   time_t lastWrite {0};
+   char file[20];
+
+   for (int n = 1; n <= 65535; n++)
+   {
+      snprintf(file, sizeof(file), "/%05d.ts", n);
+
+      if (stat((recDir + file).c_str(), &sb) != 0)
+         return n > 2 ? std::max(0, (int)(time(0) - lastWrite)) : na;
+
+      // the last file is the new one, keep the time of its predecessor
+
+      snprintf(file, sizeof(file), "/%05d.ts", n+1);
+
+      if (access((recDir + file).c_str(), F_OK) == 0)
+         lastWrite = sb.st_mtime;
+   }
+
+   return na;
+}
+
+//***************************************************************************
 // Recording Notification (cStatus::MsgRecording(....))
 //***************************************************************************
 
@@ -137,7 +171,7 @@ void cUpdate::Recording(const cDevice* Device, const char* Name, const char* Fil
    // VDR continues a recording with a further file. Check it right now, later the
    //  file could also exist since the first one has reached its maximum size
 
-   const bool continued = On && access((action.fileName + "/00002.ts").c_str(), F_OK) == 0;
+   const int gap = On ? resumeGapOf(action.fileName) : na;
 
    {
       cMutexLock lock(&pendingRecMutex);   // the queues are processed by our thread
@@ -145,8 +179,8 @@ void cUpdate::Recording(const cDevice* Device, const char* Name, const char* Fil
 
       // continued but not started by this run of VDR -> resumed after a stop (or crash) of VDR
 
-      if (On && startedRecordings.insert(action.fileName).second && continued)
-         resumedRecordings.insert(action.fileName);
+      if (On && startedRecordings.insert(action.fileName).second && gap != na)
+         resumedRecordings[action.fileName] = gap;
 
       if (On)
          pendingNewRecordings.push(FileName);
@@ -197,10 +231,12 @@ int cUpdate::performRecordingActions(bool final)
    long minCompletePct {98};
    long minCompletePctVps {90};
    long checkLateManualTimer {yes};
+   long maxInterruption {60};              // seconds
 
    getParameter("epgd", "recCompleteMinPct", minCompletePct);
    getParameter("epgd", "recCompleteMinPctVps", minCompletePctVps);
    getParameter("epgd", "recCheckLateManualTimer", checkLateManualTimer);
+   getParameter("epgd", "recMaxInterruption", maxInterruption);
 
    GET_TIMERS_READ(timers);           // get timers lock
    GET_RECORDINGS_READ(recordings);   // recordings lock
@@ -260,17 +296,27 @@ int cUpdate::performRecordingActions(bool final)
 
                // not known but resumed -> interrupted by a stop (or crash) of VDR
 
+               int gap {0};
+
                {
                   cMutexLock lock(&pendingRecMutex);
-                  recording->interrupted = resumedRecordings.count(recording->fileName) > 0;
+                  auto it = resumedRecordings.find(recording->fileName);
+
+                  if (it != resumedRecordings.end())
+                  {
+                     gap = it->second;
+                     recording->resumed = true;
+                     recording->interrupted = gap > maxInterruption;
+                  }
                }
 
                runningRecordings.Add(recording);
                tell(1, "Info: Recording '%s' with doneid %d added to running list [%s]", action.name.c_str(), doneid,
                     recording->fileName.c_str());
 
-               if (recording->interrupted)
-                  tell(1, "Info: Recording '%s' was interrupted by a stop of VDR", action.name.c_str());
+               if (recording->resumed)
+                  tell(1, "Info: Recording '%s' was interrupted for %d seconds by a stop of VDR, %s (limit %ld seconds)",
+                       action.name.c_str(), gap, recording->interrupted ? "too long" : "tolerated", maxInterruption);
             }
          }
 
@@ -312,7 +358,7 @@ int cUpdate::performRecordingActions(bool final)
             // manual timer started after its start time (e.g. created while the event was already running)
             //  -> if configured, check the length only against the time from the recording start on
 
-            if (!checkLateManualTimer && rr->manual && !rr->interrupted && rr->recStart > rr->startTime + lateStartTolerance && rr->recStart < rr->stopTime)
+            if (!checkLateManualTimer && rr->manual && !rr->resumed && rr->recStart > rr->startTime + lateStartTolerance && rr->recStart < rr->stopTime)
             {
                startedLate = true;
                timerLengthSecs = rr->stopTime - rr->recStart;
@@ -330,7 +376,7 @@ int cUpdate::performRecordingActions(bool final)
 
             lengthReached = recFraction >= (rr->vps ? minCompletePctVps : minCompletePct);
 
-            // a recording interrupted by a stop of VDR has a gap, it's never complete
+            // interrupted by a stop of VDR for longer than tolerated -> not complete, regardless of the length
 
             complete = lengthReached && !rr->interrupted;
 
@@ -347,8 +393,8 @@ int cUpdate::performRecordingActions(bool final)
                rr->lastBreak = time(0);   // store first break
 
             // exiting: VDR has stopped the running recordings since it is going to exit, the
-            //  incomplete ones have failed, even if VDR resumes them on its next start. Without
-            //  this the state would remain open if VDR isn't started again before their end
+            //  incomplete ones have failed. Without this the state would remain open if VDR isn't started
+            //  again before their end. If VDR resumes them in time recordingChanged() takes it back
 
             if (!rr->lastBreak || exiting || time(0) - rr->lastBreak > allowedBreakDuration || time(0) >= rr->stopTime)
             {

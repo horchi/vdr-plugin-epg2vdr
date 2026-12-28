@@ -5,8 +5,8 @@
  *
  */
 
-#define _VERSION     "1.2.35"
-#define VERSION_DATE "26.12.2026"
+#define _VERSION     "1.2.36"
+#define VERSION_DATE "28.12.2026"
 
 #define DB_API 9
 
@@ -18,6 +18,12 @@
 
 /*
  * ------------------------------------
+
+2026-12-28: version 1.2.36 (horchi)
+   - bugfix: Start of a recording got lost during the update of the recording table (MINIXJR, PR #10)
+   - bugfix: Update thread stops cleanly on exit of VDR, VDR could hang or keep the state 'attached' (MINIXJR, PR #11)
+   - change: Recordings which are incomplete when VDR stops are marked as failed (MINIXJR, PR #11)
+   - added: Option for the tolerated interruption of a recording by a restart of VDR
 
 2026-12-26: version 1.2.35 (horchi)
    - bugfix: Wrong tuner count (false timer conflicts) after start of a second VDR instance

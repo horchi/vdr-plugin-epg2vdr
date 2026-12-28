@@ -107,6 +107,13 @@ int cUpdate::storeChannelList(int force)
       if (status != success)
          break;
 
+      if (stopping())                     // VDR is stopping -> rollback below
+      {
+         tell(0, "Info: Storing the channellist aborted, thread stopping");
+         status = fail;
+         break;
+      }
+
       if (e.data.length() > maxData)      // would be cut, the line is useless then
       {
          tell(0, "Error: Channellist, data of channel '%s' too long (%zu)", e.name.c_str(), e.data.length());
@@ -192,7 +199,7 @@ int cUpdate::checkChannelList()
    {
       channelListDb->clear();
 
-      for (int f = selectChannelList->find(); f; f = selectChannelList->fetch())
+      for (int f = selectChannelList->find(); f && !stopping(); f = selectChannelList->fetch())
          list.push_back({ *notNull(channelListDb->getStrValue("TYPE"), ""),
                           notNull(channelListDb->getStrValue("CHANNELID"), ""),
                           notNull(channelListDb->getStrValue("NAME"), ""),
@@ -204,6 +211,9 @@ int cUpdate::checkChannelList()
    }
 
    connection->commit();
+
+   if (stopping())                        // never apply an incomplete list, the version stays pending
+      return fail;
 
    if (version <= 0 || (version == applied && !retry))
       return done;
@@ -228,12 +238,12 @@ int cUpdate::checkChannelList()
       timerDb->clear();
       timerDb->setValue("VDRUUID", Epg2VdrConfig.uuid);
 
-      for (int f = selectTimerChannels->find(); f; f = selectTimerChannels->fetch())
+      for (int f = selectTimerChannels->find(); f && !stopping(); f = selectTimerChannels->fetch())
          timerChannels.insert(notNull(timerDb->getStrValue("CHANNELID"), ""));
 
       selectTimerChannels->freeResult();
 
-      if (!dbConnected())                 // never delete without knowing the timers
+      if (!dbConnected() || stopping())   // never delete without knowing the timers
          return fail;
    }
 

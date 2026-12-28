@@ -1219,7 +1219,7 @@ int cUpdate::updateChannelMap()
       group = "";
       channelListDb->clear();
 
-      for (int f = selectChannelList->find(); f; f = selectChannelList->fetch())
+      for (int f = selectChannelList->find(); f && !stopping(); f = selectChannelList->fetch())
       {
          if (channelListDb->hasCharValue("TYPE", 'G'))
          {
@@ -1236,11 +1236,14 @@ int cUpdate::updateChannelMap()
       selectChannelList->freeResult();
    }
 
+   if (stopping())                   // groups may be incomplete, sync again with the next start
+      return fail;
+
    // compare with the channelmap (a channel may have rows of several sources)
 
    mapDb->clear();
 
-   for (int f = selectChannelsOfMap->find(); f; f = selectChannelsOfMap->fetch())
+   for (int f = selectChannelsOfMap->find(); f && !stopping(); f = selectChannelsOfMap->fetch())
    {
       auto it = vdrChannels.find(mapDb->getStrValue("CHANNELID"));
 
@@ -1256,6 +1259,9 @@ int cUpdate::updateChannelMap()
 
    for (const auto& id : changed)
    {
+      if (stopping())
+         break;
+
       const VdrChannel& ch = vdrChannels[id];
 
       tell(1, "Channelmap: Update '%s' to name '%s', group '%s'", id.c_str(), ch.name.c_str(), ch.group.c_str());
@@ -1267,6 +1273,9 @@ int cUpdate::updateChannelMap()
       updateChannelOfMap->execute();
       updateChannelOfMap->freeResult();
    }
+
+   if (stopping())
+      return fail;
 
    channelMapSynced = yes;
    channelMapSyncAt = time(0);
@@ -1841,7 +1850,7 @@ void cUpdate::Action()
 
          for (const auto& id : ids)
          {
-            if (!fullreload && dbConnected())
+            if (!fullreload && dbConnected() && !stopping())
                refreshEpg(id.c_str());
          }
       }

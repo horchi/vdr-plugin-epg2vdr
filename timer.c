@@ -1139,6 +1139,25 @@ int cUpdate::recordingChanged()
                }
             }
 
+            // set to failed when VDR was stopped but resumed in time -> open again, otherwise
+            //   the search timer would schedule a repetition while we are still recording
+
+            if (rr->resumed && !rr->interrupted && !rr->finished && rr->doneid != na)
+            {
+               timerDoneDb->clear();
+               timerDoneDb->setValue("ID", rr->doneid);
+
+               if (timerDoneDb->find() && timerDoneDb->hasCharValue("STATE", tdsRecordingFailed))
+               {
+                  tell(1, "Info: Recording '%s' resumed in time, reopen 'done state' for doneid %ld", rr->file.c_str(), rr->doneid);
+                  timerDoneDb->setCharValue("STATE", tdsTimerCreated);
+                  timerDoneDb->setValue("INFO", "");
+                  timerDoneDb->update();
+               }
+
+               timerDoneDb->reset();
+            }
+
             if (timerDb->hasCharValue("STATE", tsDeleted))
                timerWasDeleted = yes;
             else

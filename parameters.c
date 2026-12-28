@@ -56,6 +56,7 @@ cParameters::Parameter cParameters::parameters[] =
    { "epgd",     "recCompleteMinPct",        ptNum,     "98",                       "^([0-9]|[1-9][0-9]|100)$", no, yes },
    { "epgd",     "recCompleteMinPctVps",     ptNum,     "90",                       "^([0-9]|[1-9][0-9]|100)$", no, yes },
    { "epgd",     "recCheckLateManualTimer",  ptBool,    "1",                        "^[01]$",               no,    yes },
+   { "epgd",     "recMaxInterruption",       ptNum,     "60",                       "^[0-9]{1,4}$",         no,    yes },   // seconds
 
    // --------------------------------------------
    // webif
