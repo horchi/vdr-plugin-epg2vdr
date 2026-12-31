@@ -602,9 +602,14 @@ int cUpdate::performTimerJobs()
                   // adjust time to given event ..
 
                   cTimer* dummyTimer = new cTimer(event);
-                  timer->SetStart(dummyTimer->Start());
                   timer->SetStop(dummyTimer->Stop());
-                  timer->SetDay(dummyTimer->Day());
+
+                  if (!timer->Recording())         // keep the start of a running recording
+                  {
+                     timer->SetStart(dummyTimer->Start());
+                     timer->SetDay(dummyTimer->Day());
+                  }
+
                   delete dummyTimer;
 
                   // take over the new start time of the event, updateTimerTable() may keep EVTSTARTTIME

@@ -5,8 +5,8 @@
  *
  */
 
-#define _VERSION     "1.2.36"
-#define VERSION_DATE "28.12.2026"
+#define _VERSION     "1.2.37"
+#define VERSION_DATE "31.12.2026"
 
 #define DB_API 9
 
@@ -18,6 +18,10 @@
 
 /*
  * ------------------------------------
+
+2026-12-31: version 1.2.37 (horchi)
+   - bugfix: Timer lost its event if the DVB event was merged with an external event later
+   - bugfix: Change of a timer could stop its running recording (VPS)
 
 2026-12-28: version 1.2.36 (horchi)
    - bugfix: Start of a recording got lost during the update of the recording table (MINIXJR, PR #10)

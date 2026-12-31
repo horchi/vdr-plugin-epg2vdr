@@ -573,6 +573,31 @@ int cUpdate::initDb()
 
    status += selectDvbEvents->prepare();
 
+   // select the DVB events of a channel which got the id of an other (external) event by the merge
+
+   selectMergedEvents = new cDbStatement(useeventsDb);
+
+   // select cnt_eventid, cnt_masterid from useevents
+   //      where cnt_channelid = ?
+   //        and all_updsp > ?
+   //        and cnt_source = 'vdr'
+   //        and cnt_masterid <> cnt_useid
+   //        and updflg in (.....)
+
+   selectMergedEvents->build("select ");
+   selectMergedEvents->bind("CNTEVENTID", cDBS::bndOut);
+   selectMergedEvents->bind("MASTERID", cDBS::bndOut, ", ");
+   selectMergedEvents->build(" from %s where ", useeventsDb->TableName());
+   selectMergedEvents->bind("CHANNELID", cDBS::bndIn | cDBS::bndSet);
+   selectMergedEvents->bindCmp(0, "UPDSP", 0, ">", " and ");
+   selectMergedEvents->build(" and %s = 'vdr' and %s <> %s and %s in (%s)",
+                             useeventsDb->getField("CNTSOURCE")->getDbName(),
+                             useeventsDb->getField("MASTERID")->getDbName(),
+                             useeventsDb->getField("USEID")->getDbName(),
+                             useeventsDb->getField("UPDFLG")->getDbName(), Us::getVisible());
+
+   status += selectMergedEvents->prepare();
+
    // ...
 
    // select stream, type, lang, description
@@ -857,6 +882,7 @@ int cUpdate::exitDb()
    delete selectEventById;           selectEventById = 0;
    delete selectAllEvents;           selectAllEvents = 0;
    delete selectDvbEvents;           selectDvbEvents = 0;
+   delete selectMergedEvents;        selectMergedEvents = 0;
    delete selectAllChannels;         selectAllChannels = 0;
    delete selectChannelById;         selectChannelById = 0;
    delete markUnknownChannel;        markUnknownChannel = 0;
@@ -2028,6 +2054,41 @@ void cUpdate::persistFullReload()
 }
 
 //***************************************************************************
+// Take Event
+//   - remove event from the schedule, detach its timers and collect them
+//   - runningStatus: raised to the status of the event, needed for VPS
+//***************************************************************************
+
+static bool takeEvent(cSchedule* s, tEventID id, cTimers* timers, std::vector<cTimer*>& eventTimers, int& runningStatus)
+{
+#if APIVERSNUM > 20501
+   const cEvent* event = s->GetEventById(id);
+#else
+   const cEvent* event = s->GetEvent(id);
+#endif
+
+   if (!event)
+      return false;
+
+   if (event->HasTimer())
+   {
+      for (cTimer* timer = timers->First(); timer; timer = timers->Next(timer))
+      {
+         if (timer->Event() != event)
+            continue;
+
+         timer->SetEvent(0);
+         eventTimers.push_back(timer);
+      }
+   }
+
+   runningStatus = std::max(runningStatus, event->RunningStatus());
+   s->DelEvent((cEvent*)event);
+
+   return true;
+}
+
+//***************************************************************************
 // Refresh Epg
 //***************************************************************************
 
@@ -2087,9 +2148,13 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
       struct EventUpdate
       {
          tEventID useId {0};
+         tEventID oldId {0};    // former id of a DVB event, merged with an external event in the meantime
+         long dvbId {0};        // event id of a DVB event
          char updFlg {0};
          bool remove {false};
          cEvent* event {};      // new event, null for remove
+         std::vector<cTimer*> timers;
+         int runningStatus {SI::RunningStatusUndefined};
       };
 
       int count = 0;
@@ -2133,6 +2198,7 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
          upd.useId = eventsDb->getIntValue("USEID");
          upd.updFlg = updFlg;
          upd.remove = Us::isRemove(updFlg);
+         upd.dvbId = eventsDb->hasValue("SOURCE", "vdr") ? eventsDb->getBigintValue("EVENTID") : 0;
          upd.event = upd.remove ? nullptr : createEventFromRow(eventsDb->getRow());
 
          updates.push_back(upd);
@@ -2142,6 +2208,27 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
 
       if (updates.empty())
          continue;
+
+      // former ids of the merged DVB events
+
+      std::map<long,tEventID> oldIds;
+
+      useeventsDb->clear();
+      useeventsDb->setValue("UPDSP", forChannelId ? 0 : lastEventsUpdateAt);
+      useeventsDb->setValue("CHANNELID", mapDb->getStrValue("CHANNELID"));
+
+      for (int found = selectMergedEvents->find(); found && dbConnected(); found = selectMergedEvents->fetch())
+         oldIds[useeventsDb->getBigintValue("CNTEVENTID")] = useeventsDb->getIntValue("MASTERID");
+
+      selectMergedEvents->freeResult();
+
+      for (auto& upd : updates)
+      {
+         auto it = upd.remove || !upd.dvbId ? oldIds.end() : oldIds.find(upd.dvbId);
+
+         if (it != oldIds.end() && it->second != upd.useId)
+            upd.oldId = it->second;
+      }
 
       // #2 apply the changes, lock sequence: Timers (write) -> Channels (read) -> Schedules (write)
 
@@ -2196,64 +2283,46 @@ int cUpdate::refreshEpg(const char* forChannelId, int maxTries)
          {
             cSchedule* s = (cSchedule*)schedules->GetSchedule(channel, true);
 
+            // DVB events which got an other id by the merge, remove the event with the former id and hand over
+            //   its timers and running status - before the loop below, it may contain the remove of the former id
+
             for (auto& upd : updates)
             {
-               const cEvent* event;
-               cTimer* timer = 0;
-               int runningStatus = SI::RunningStatusUndefined;
+               if (upd.oldId && takeEvent(s, upd.oldId, timers, upd.timers, upd.runningStatus))
+                  tell(upd.timers.empty() ? 2 : 1, "Event %u of channel '%s' is now %u, moved %zu timer",
+                       upd.oldId, (const char*)channelId.ToString(), upd.useId, upd.timers.size());
+            }
+
+            for (auto& upd : updates)
+            {
+               const cEvent* event {};
 
                // get event / timer
 
-#if APIVERSNUM > 20501
-               if ((event = s->GetEventById(upd.useId)))
-#else
-               if ((event = s->GetEvent(upd.useId)))
-#endif
+               if (takeEvent(s, upd.useId, timers, upd.timers, upd.runningStatus) && upd.remove)
                {
-                  if (upd.remove)
-                     tell(2, "Remove event %uld of channel '%s' due to updflg %c",
-                          event->EventID(), (const char*)event->ChannelID().ToString(), upd.updFlg);
-
-                  if (event->HasTimer())
-                  {
-                     for (timer = timers->First(); timer; timer = timers->Next(timer))
-                     {
-                        if (!timer->Local())
-                           continue;
-
-                        if (timer->Event() == event)
-                           break;
-                     }
-                  }
-
-                  if (timer)
-                     timer->SetEvent(0);
-
-                  runningStatus = event->RunningStatus();      // needed for VPS
-                  s->DelEvent((cEvent*)event);
+                  tell(2, "Remove event %u of channel '%s' due to updflg %c",
+                       upd.useId, (const char*)channelId.ToString(), upd.updFlg);
+                  dels++;
                }
 
                if (!upd.remove)
                {
-                  upd.event->SetRunningStatus(runningStatus);
+                  upd.event->SetRunningStatus(upd.runningStatus);
                   event = s->AddEvent(upd.event);
                   upd.event = nullptr;            // now owned by the schedule
                }
-               else if (event)
-               {
-                  event = 0;
-                  dels++;
-               }
 
-               if (timer && event)
+               for (cTimer* timer : upd.timers)
                {
-                  timer->SetEvent(event);
-                  timer->Matches(event);
-                  timerChanges++;
-               }
-               else if (timer)
-               {
-                  tell(0, "Info: Timer '%s', has no event anymore", *timer->ToDescr());
+                  if (event)
+                  {
+                     timer->SetEvent(event);
+                     timer->Matches(event);
+                     timerChanges++;
+                  }
+                  else
+                     tell(0, "Info: Timer '%s', has no event anymore", *timer->ToDescr());
                }
 
                count++;

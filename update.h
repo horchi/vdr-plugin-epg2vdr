@@ -349,6 +349,7 @@ class cUpdate : public cThread, public cStatus, public cParameters
       cDbStatement* selectUpdEvents {};
       cDbStatement* selectAllEvents {};
       cDbStatement* selectDvbEvents {};
+      cDbStatement* selectMergedEvents {};
       cDbStatement* selectEventById {};
       cDbStatement* selectAllChannels {};
       cDbStatement* selectChannelById {};

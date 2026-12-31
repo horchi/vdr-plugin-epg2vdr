@@ -511,6 +511,10 @@ cEpgTimer* newTimerObjectFromRow(cDbRow* timerRow, cDbRow* vdrRow)
 
 int updateTimerObjectFromRow(cTimer* timer, cDbRow* timerRow, const cEvent* event)
 {
+   // don't touch start and VPS of a running recording, VDR would stop it if the event isn't running (yet)
+
+   const bool recording = timer->Recording();
+
    if (!timerRow->getValue("FILE")->isEmpty())
    {
       string path;
@@ -545,13 +549,13 @@ int updateTimerObjectFromRow(cTimer* timer, cDbRow* timerRow, const cEvent* even
       tell(0, "Missing file, using channel name instead '%s'", name);
    }
 
-   if (!timerRow->getValue("DAY")->isNull())
+   if (!recording && !timerRow->getValue("DAY")->isNull())
       timer->SetDay(timerRow->getIntValue("DAY"));
 
-   if (!timerRow->getValue("WEEKDAYS")->isNull())
+   if (!recording && !timerRow->getValue("WEEKDAYS")->isNull())
       timer->SetWeekDays(timerRow->getIntValue("WEEKDAYS"));
 
-   if (!timerRow->getValue("STARTTIME")->isNull())
+   if (!recording && !timerRow->getValue("STARTTIME")->isNull())
       timer->SetStart(timerRow->getIntValue("STARTTIME"));
 
    if (!timerRow->getValue("ENDTIME")->isNull())
@@ -563,7 +567,7 @@ int updateTimerObjectFromRow(cTimer* timer, cDbRow* timerRow, const cEvent* even
    if (!timerRow->getValue("LIFETIME")->isNull())
       timer->SetLifetime(timerRow->getIntValue("LIFETIME"));
 
-   if (!timerRow->getValue("VPS")->isNull())
+   if (!recording && !timerRow->getValue("VPS")->isNull())
    {
       if (timerRow->getIntValue("VPS"))
          timer->SetFlags(tfVps);
