@@ -5,8 +5,8 @@
  *
  */
 
-#define _VERSION     "1.2.37"
-#define VERSION_DATE "31.12.2026"
+#define _VERSION     "1.2.38"
+#define VERSION_DATE "01.01.2027"
 
 #define DB_API 9
 
@@ -18,6 +18,9 @@
 
 /*
  * ------------------------------------
+
+2027-01-01: version 1.2.38 (horchi)
+   - added: Report the VDR setup option 'Update channels' to the web interface, SVDRP command CHANNELSUPDATE to change it
 
 2026-12-31: version 1.2.37 (horchi)
    - bugfix: Timer lost its event if the DVB event was merged with an external event later

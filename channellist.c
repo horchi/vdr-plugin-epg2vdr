@@ -33,6 +33,15 @@ static std::string sourceOf(const std::string& id)
    return id.substr(0, id.find('-'));
 }
 
+// append the VDR setup option 'UpdateChannels' to the sync state (shown by the web frontend)
+
+static std::string withMode(const std::string& state)
+{
+   size_t p = std::min(state.find(" mode="), state.find(" auto="));       // 'auto' of older versions
+
+   return state.substr(0, p) + " mode=" + std::to_string(Setup.UpdateChannels);
+}
+
 //***************************************************************************
 // Store Channel List
 //  - initialize the channellist table by the channels (and groups) of this VDR
@@ -215,8 +224,29 @@ int cUpdate::checkChannelList()
    if (stopping())                        // never apply an incomplete list, the version stays pending
       return fail;
 
-   if (version <= 0 || (version == applied && !retry))
+   if (version <= 0)
       return done;
+
+   if (version == applied && !retry)
+   {
+      // nothing to apply, but the setup of the VDR may be changed in the meantime
+
+      if (!lastState.empty() && withMode(lastState) != lastState)
+      {
+         vdrDb->clear();
+         vdrDb->setValue("UUID", Epg2VdrConfig.uuid);
+
+         if (vdrDb->find())
+         {
+            vdrDb->setValue("CHANNELSYNCSTATE", withMode(lastState).c_str());
+            vdrDb->store();
+         }
+
+         vdrDb->reset();
+      }
+
+      return done;
+   }
 
    // list replaced (CHANNELSINIT FORCE) but not yet released by the web frontend
 
@@ -251,6 +281,8 @@ int cUpdate::checkChannelList()
 
    std::string state;
    int status = applyChannelList(list, sync, timerChannels, state);
+
+   state = withMode(state);
 
    if (status == ignore)                  // lists are locked, try again with the next loop
    {
@@ -669,9 +701,6 @@ int cUpdate::syncChannels(cChannels* channels, const cTimers* timers, const std:
       state += " deleted=" + std::to_string(removed.size()) + " deferred=" + std::to_string(deferred)
          + " blocked=" + std::to_string(blocked);
    }
-
-   if (Setup.UpdateChannels >= 4)                     // VDR adds channels by itself
-      state += " auto=" + std::to_string(Setup.UpdateChannels);
 
    // #3 anything to do?
 

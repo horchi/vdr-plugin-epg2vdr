@@ -577,6 +577,9 @@ const char **cPluginEPG2VDR::SVDRPHelpPages()
       "    an existing list is replaced only with FORCE",
       "CHANNELS\n"
       "    Check for a new version of the central channel list and apply it (if enabled for this VDR)",
+      "CHANNELSUPDATE <mode>\n"
+      "    Set the VDR setup option 'Update channels' (0 no, 1 names, 2 PIDs, 3 names and PIDs,\n"
+      "    4 add new channels, 5 add new transponders)",
       0
    };
 
@@ -645,6 +648,24 @@ cString cPluginEPG2VDR::SVDRPCommand(const char* cmd, const char* Option, int &R
    {
       oUpdate->triggerChannelsCheck();
       return "EPG2VDR check of the channel list triggered";
+   }
+
+   // ------------------------------------
+   // set the setup option 'Update channels'
+
+   else if (strcasecmp(cmd, "CHANNELSUPDATE") == 0)
+   {
+      if (isEmpty(Option) || strlen(Option) != 1 || *Option < '0' || *Option > '5')
+      {
+         ReplyCode = 901;
+         return "Error: Missing or unexpected option";
+      }
+
+      Setup.UpdateChannels = *Option - '0';
+      Setup.Save();
+      tell(0, "Setup option 'UpdateChannels' set to %d by SVDRP", Setup.UpdateChannels);
+
+      return "EPG2VDR setup option stored";
    }
 
    // ------------------------------------
