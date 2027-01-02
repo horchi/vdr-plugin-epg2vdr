@@ -147,6 +147,8 @@ SVDRP Commands:
                  of this VDR, an existing list is replaced only with FORCE
   CHANNELS     - Check for a new version of the central channel list and apply it
                  (if enabled for this VDR)
+  LOGOS        - Check for a new version of the central channel logos and write them
+                 (if enabled for this VDR)
   CHANNELSUPDATE <mode>
                - Set the VDR setup option 'Update channels' (0 no, 1 names, 2 PIDs,
                  3 names and PIDs, 4 add new channels, 5 add new transponders)

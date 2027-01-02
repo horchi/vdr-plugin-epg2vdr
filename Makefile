@@ -63,7 +63,7 @@ APIVERSION = $(call PKGCFG,apiversion)
 
 OBJS = $(PLUGIN).o \
        service.o update.o plgconfig.o parameters.o \
-       timer.o recording.o recinfofile.o channellist.o \
+       timer.o recording.o recinfofile.o channellist.o logofiles.o \
        status.o ttools.o svdrpclient.o \
        menu.o menusched.o menutimers.o menudone.o menusearchtimer.o
 

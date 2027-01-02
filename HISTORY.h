@@ -5,8 +5,8 @@
  *
  */
 
-#define _VERSION     "1.2.38"
-#define VERSION_DATE "01.01.2027"
+#define _VERSION     "1.2.39"
+#define VERSION_DATE "02.01.2027"
 
 #define DB_API 9
 
@@ -18,6 +18,9 @@
 
 /*
  * ------------------------------------
+
+2027-01-02: version 1.2.39 (horchi)
+   - added: Write the central channel logos to a directory of the VDR (epgd >= 1.4.56)
 
 2027-01-01: version 1.2.38 (horchi)
    - added: Report the VDR setup option 'Update channels' to the web interface, SVDRP command CHANNELSUPDATE to change it

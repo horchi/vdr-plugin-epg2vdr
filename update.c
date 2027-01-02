@@ -889,10 +889,12 @@ int cUpdate::exitDb()
    delete selectChannelsOfMap;       selectChannelsOfMap = 0;
    delete updateChannelOfMap;        updateChannelOfMap = 0;
    delete selectChannelList;         selectChannelList = 0;
+   delete selectLogos;               selectLogos = 0;
    delete selectTimerChannels;       selectTimerChannels = 0;
 
    channelMapSynced = no;            // sync again after (re)connect
    channelsCheckTrigger = yes;       //  -> and check the channellist
+   logosCheckTrigger = yes;          //  -> and the channel logos
    delete selectComponentsOf;        selectComponentsOf = 0;
    delete selectMasterVdr;           selectMasterVdr = 0;
    delete deleteTimer;               deleteTimer = 0;
@@ -910,6 +912,7 @@ int cUpdate::exitDb()
    delete vdrDb;                  vdrDb = 0;
    delete mapDb;                  mapDb = 0;
    delete channelListDb;          channelListDb = 0;
+   delete channelLogoRelDb;       channelLogoRelDb = 0;
    delete fileDb;                 fileDb = 0;
    delete imageDb;                imageDb = 0;
    delete imageRefDb;             imageRefDb = 0;
@@ -1560,6 +1563,26 @@ int cUpdate::triggerChannelsCheck()
 }
 
 //***************************************************************************
+// Trigger Logos Check
+//  - called via SVDRP
+//***************************************************************************
+
+int cUpdate::triggerLogosCheck()
+{
+   if (!loopActive)
+   {
+      tell(0, "Thread not running, try to recover ...");
+      Cancel(3);
+      Start();
+   }
+
+   logosCheckTrigger = yes;
+   waitCondition.Broadcast();                  // wakeup thread
+
+   return success;
+}
+
+//***************************************************************************
 // Epgd State Change
 //  - called via SVDRP
 //***************************************************************************
@@ -1824,6 +1847,11 @@ void cUpdate::Action()
 
       if (dbConnected())
          checkChannelList();
+
+      // write the channel logos if there is a new version
+
+      if (dbConnected())
+         checkLogos();
 
       // if (Epg2VdrConfig.shareInWeb)
       {

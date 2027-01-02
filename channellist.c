@@ -15,6 +15,7 @@
 #include <vdr/osd.h>
 #include <vdr/tools.h>
 
+#include "logofiles.h"
 #include "update.h"
 
 // group for channels of this VDR which are not part of the central list
@@ -931,3 +932,183 @@ int cUpdate::backupChannels(cChannels* channels)
 }
 
 #endif
+
+//***************************************************************************
+// Init Logos
+//  - the table and the columns of the logos are created by the epgd, an older one doesn't
+//    know them -> everything else has to work without, therefore they are not part of the
+//    common init and the columns of the vdrs table are not in our dictionary
+//***************************************************************************
+
+int cUpdate::initLogos()
+{
+   if (selectLogos)
+      return success;
+
+   int count {0};
+
+   if (connection->query("select count(*) from information_schema.columns where table_schema = '%s' and "
+                         "((table_name = 'vdrs' and column_name in ('logosync','logodir','logover','logostate')) or "
+                         " (table_name = 'channellogorel' and column_name = 'image'))", connection->getName()) != success)
+      return fail;
+
+   if (MYSQL_RES* result = mysql_store_result(connection->getMySql()))
+   {
+      if (MYSQL_ROW row = mysql_fetch_row(result))
+         count = atoi(notNull(row[0], "0"));
+
+      mysql_free_result(result);
+   }
+
+   if (count != 5)
+      return fail;
+
+   delete channelLogoRelDb;
+   channelLogoRelDb = new cDbTable(connection, "channellogorel");
+
+   if (channelLogoRelDb->open() != success)
+      return fail;
+
+   // select channelid
+   //   from channellogorel
+   //   order by channelid
+
+   cDbStatement* select = new cDbStatement(channelLogoRelDb);
+
+   select->build("select ");
+   select->bind("CHANNELID", cDBS::bndOut);
+   select->build(" from %s order by %s", channelLogoRelDb->TableName(), channelLogoRelDb->getField("CHANNELID")->getDbName());
+
+   if (select->prepare() != success)
+   {
+      delete select;
+      return fail;
+   }
+
+   selectLogos = select;
+
+   return success;
+}
+
+//***************************************************************************
+// Check Logos
+//  - write the released channel logos if enabled for this VDR and if there is
+//    a version (epgd/channelLogoVersion) not applied yet
+//***************************************************************************
+
+int cUpdate::checkLogos()
+{
+   if (!logosCheckTrigger && logosCheckAt + 5*tmeSecondsPerMinute > time(0))
+      return done;
+
+   logosCheckTrigger = no;
+   logosCheckAt = time(0);
+
+   if (initLogos() != success)            // epgd too old
+      return done;
+
+   int sync {0};
+   long applied {0};
+   long version {0};
+   std::string lastState;
+   std::string dir;
+   bool found {false};
+   const std::string uuid = connection->escapeSqlString(Epg2VdrConfig.uuid);
+
+   if (connection->query("select logosync, logover, logostate, logodir from vdrs where uuid = '%s'", uuid.c_str()) != success)
+      return fail;
+
+   if (MYSQL_RES* result = mysql_store_result(connection->getMySql()))
+   {
+      if (MYSQL_ROW row = mysql_fetch_row(result))
+      {
+         found = true;
+         sync = atoi(notNull(row[0], "0"));
+         applied = atol(notNull(row[1], "0"));
+         lastState = notNull(row[2], "");
+         dir = notNull(row[3], "");
+      }
+
+      mysql_free_result(result);
+   }
+
+   if (!found)
+      return fail;
+
+   if (dir.empty())
+      dir = std::string(EPG2VDR_DATA_DIR) + "/channellogos";
+
+   // version and logos have to fit together -> read both in one transaction
+
+   std::vector<LogoFile> logos;
+   bool complete {true};
+
+   if (sync)
+   {
+      connection->startTransaction();
+      getParameter("epgd", "channelLogoVersion", version);
+
+      if (version > 0 && (version != applied || !isLogoDir(dir)))
+      {
+         std::vector<std::string> ids;
+
+         channelLogoRelDb->clear();
+
+         for (int f = selectLogos->find(); f && !stopping(); f = selectLogos->fetch())
+            ids.push_back(notNull(channelLogoRelDb->getStrValue("CHANNELID"), ""));
+
+         selectLogos->freeResult();
+
+         for (const auto& id : ids)
+         {
+            channelLogoRelDb->clear();
+            channelLogoRelDb->setValue("CHANNELID", id.c_str());
+
+            if (stopping() || !channelLogoRelDb->find() || channelLogoRelDb->getValue("IMAGE")->isNull())
+            {
+               complete = false;
+               break;
+            }
+
+            logos.push_back({ id, notNull(channelLogoRelDb->getStrValue("NAME"), ""), notNull(channelLogoRelDb->getStrValue("FORMAT"), ""),
+                              std::string(channelLogoRelDb->getStrValue("IMAGE"), channelLogoRelDb->getValue("IMAGE")->getStrValueSize()) });
+
+            channelLogoRelDb->reset();
+         }
+      }
+      else
+         version = 0;                     // nothing to do
+
+      connection->commit();
+
+      if (stopping() || !complete || !dbConnected())       // never write an incomplete list, the version stays pending
+         return fail;
+   }
+
+   std::string state = lastState;
+   int status {done};
+
+   if (version > 0)
+   {
+      status = storeLogoFiles(dir, logos, state);
+
+      if (status == success || state != lastState)
+         tell(0, "Logos: Version %ld %s: %s", version, status == success ? "applied" : "NOT applied", state.c_str());
+   }
+   else if (state.empty())
+      state = "ready=1";                  // tell the web frontend that we are able to write logos
+
+   if (state == lastState && (version <= 0 || status != success))
+      return status;
+
+   // store the result, on failure keep the version -> retry with the next check
+
+   state = connection->escapeSqlString(state.c_str());
+
+   if (status == success && version > 0)
+      connection->query("update vdrs set logover = %ld, logostate = '%s' where uuid = '%s'", version, state.c_str(), uuid.c_str());
+   else
+      connection->query("update vdrs set logostate = '%s' where uuid = '%s'", state.c_str(), uuid.c_str());
+
+   return status;
+}

@@ -283,6 +283,26 @@ Index channellist
 }
 
 // ----------------------------------------------------------------
+// Table ChannelLogoRel
+//  - released logos, written to the VDRs by epg2vdr (version: parameter epgd/channelLogoVersion)
+// ----------------------------------------------------------------
+
+Table channellogorel
+{
+   CHANNELID            ""                                    channelid    Ascii       50 Primary,
+
+   INSSP                ""                                    inssp        Int          0 Meta,
+   UPDSP                ""                                    updsp        Int          0 Meta,
+
+   NAME                 "name of the channel"                 name         Ascii      100 Data,
+   SOURCE               "custom, import, picons"              source       Ascii       10 Data,
+   VARIANT              ""                                    variant      Ascii       20 Data,
+   LOGOUPDSP            "updsp of the released logo"          logoupdsp    Int          0 Data,
+   FORMAT               "svg, png"                            format       Ascii        5 Data,
+   IMAGE                ""                                    image        Mlob   2000000 Data,
+}
+
+// ----------------------------------------------------------------
 // Table Vdrs
 // ----------------------------------------------------------------
 
